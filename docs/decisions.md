@@ -6,6 +6,25 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 060. Sample folders: "Copy to my folders" instead of private documents inside shared folders (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 1.1): users want to add and remove filings in the sample
+companies. Sample folders are shared and admin-only (decision 053).
+
+**Decision.** A button on a sample folder creates a private copy for the user: company row with the
+user as owner, document rows, chunk files and Milvus vectors copied under the new ids. Nothing is parsed
+or embedded again, and the copy does not count against the upload quota. The user can then add, remove
+and move documents in the copy like any private folder.
+
+**Alternatives.** Private documents inside a shared folder would feel more natural, but every reader of
+documents (search, routing, the comparison agent, the dashboard, history) would have to filter by owner,
+a wide change to access control for one feature.
+
+**Consequences.** Copies take disk space and do not receive later changes to the sample. Access rules stay
+as they are: a folder is either shared or private.
+
+---
+
 ## 059. PDFs stay on the server disk; S3 holds backups (Phase 11-4)
 
 **Context.** The plan was to store uploaded PDFs in S3 (PDF_STORAGE=s3). Parsing and the PDF viewer read

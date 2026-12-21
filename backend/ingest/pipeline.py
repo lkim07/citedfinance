@@ -20,6 +20,7 @@ import traceback
 from collections.abc import Callable
 
 import store
+import time
 
 STEPS = ("parsing", "chunking", "indexing", "extracting")
 NUMBERS = "numbers need review: "
@@ -68,12 +69,16 @@ def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.con
             if not store.advance(conn, doc_id, step, warning="; ".join(warnings) or None):
                 return remove(conn, doc_id, remover, on_removed)  # 처리 중에 취소됐다: 이 단계 앞에서 멈춘다
             doc = store.get_document(conn, doc_id)  # 사용자가 메타데이터를 고쳤을 수 있다: 매번 새로 읽는다
+            
+            started = time.perf_counter()
             try:
                 steps[step](doc)
             except NumbersNeedReview as e:
                 if step != "extracting":
                     raise
                 warnings.append(f"{NUMBERS}{e}")
+            print(f"[pipeline] {doc_id} {step}: {time.perf_counter() - started:.1f}s", flush=True)
+
         if not store.advance(conn, doc_id, "ready", warning="; ".join(warnings) or None):
             return remove(conn, doc_id, remover, on_removed)
         if old := doc.get("replaces"):
