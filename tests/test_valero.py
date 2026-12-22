@@ -203,7 +203,9 @@ def test_same_label_inside_and_outside_cost_of_sales_stay_apart():
 def test_without_mapper_checks_fail_and_nothing_is_learned(label_map):
     facts, errors, gaps = extract.extract_document(DOC, CHUNKS, label_map_path=label_map)
     assert errors and "income statement not found" not in errors
-    assert any("net_revenue" in e for e in errors)
+    # 처음엔 Revenues가 없어서 매출 검산이 실패했다. Alphabet(2026-12) 뒤로 Revenues는 사전에 있다:
+    # 이제는 영업비용(손상차손 등)과 세전이익 라벨을 몰라서 실패한다
+    assert any("operating_income" in e or "pretax_income" in e for e in errors)
     assert not label_map.exists()
 
 
@@ -223,7 +225,8 @@ def test_llm_mapping_accepted_when_checks_pass(label_map):
     assert cf[("capital_expenditures", 2025)]["value"] == -719
     assert cf[("share_repurchases", 2025)]["value"] == -2598
     learned = json.loads(label_map.read_text(encoding="utf-8"))
-    assert learned["income_statement"]["Revenues"] == "net_revenue"
+    assert learned["income_statement"]["Asset impairment loss"] == "impairment"
+    assert "Revenues" not in learned["income_statement"]  # 사전 라벨이 됐다 (Alphabet, 2026-12)
     assert "Net income" not in learned["income_statement"]  # 사전에 있는 라벨은 묻지도 남기지도 않는다
     assert all("Net income" not in rows for _, rows in mapper.calls)
 

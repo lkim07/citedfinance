@@ -83,6 +83,14 @@ INCOME_STATEMENT_ITEMS = {
     "Income before provision for income taxes": "pretax_income",
     "Shares used in computing earnings per share: Basic": "shares_basic",
     "Shares used in computing earnings per share: Diluted": "shares_diluted",
+    # --- Alphabet (beta feedback round 2, 2026-12). 복수형 Revenues, 비용은 "Costs and expenses:" 섹션 아래.
+    # "Total costs and expenses"는 매출원가까지 더한 합계라 영업비용 키(total_operating_expenses)가 아니다: 키를 주지 않는다
+    "Revenues": "net_revenue",
+    "Cost of revenues": "cost_of_products_sold",
+    "Sales and marketing": "marketing_selling",
+    "General and administrative": "general_admin",
+    "Basic net income per share": "eps_basic",  # 원문은 "... (Note 12)": clean_label이 주석 번호를 뗀다
+    "Diluted net income per share": "eps_diluted",
 }
 
 # 섹션 라벨 행("Operating expenses:", "Cost of sales:")은 그 섹션의 합계 행("Total …")에서 끝난다.
@@ -288,7 +296,7 @@ def repair_header(cells: list[str]) -> tuple[list[int], list[str] | None] | None
     return years, first_row
 
 
-FOOTNOTE = re.compile(r"\s*\((?:[a-z]|\d{1,2})\)$")  # 'Revenues (a)' -> 'Revenues'
+FOOTNOTE = re.compile(r"\s*\((?:[a-z]|\d{1,2}|note \d{1,2})\)$", re.IGNORECASE)  # 'Revenues (a)', '... (Note 12)'
 
 
 def clean_label(label: str) -> str:
@@ -333,14 +341,25 @@ def table_columns(text: str) -> list[dict] | None:
     return header(text)[0]
 
 
+def fill_right(cells: list[str]) -> list[str]:
+    """머리 행의 빈 칸을 왼쪽 칸 값으로 채운다 (첫 칸, 라벨 열은 그대로). 마크다운에는 병합 셀이 없다."""
+    out, last = list(cells[:1]), ""
+    for c in cells[1:]:
+        last = c if c.strip() else last
+        out.append(last)
+    return out
+
+
 def header(text: str) -> tuple[list[dict] | None, list[list[str]]]:
     """(열들, 데이터 행들). 머리 행을 못 찾으면 열은 None이고 모든 행이 데이터 행이다."""
     lines = [cells for cells in (split_row(ln) for ln in text.splitlines() if is_table_line(ln))
              if not is_separator(cells)]
     for i, cells in enumerate(lines[:HEADER_ROWS]):
         if years := find_years(cells):
-            # 기간 말('Three Months')은 연도 칸이나 그 위 머리 행에 있다
-            above = lines[:i]
+            # 기간 말('Three Months')은 연도 칸이나 그 위 머리 행에 있다.
+            # 위 행은 병합 셀을 오른쪽으로 채운다: 'Three Months Ended March 31,'이 첫 열에만 적히고 다음 열은
+            # 비어 있으면 둘 다 3개월이다 (Alphabet 10-Q). 채우지 않으면 두 번째 열이 1년(12개월)으로 읽혔다
+            above = [fill_right(row) for row in lines[:i]]
             columns = []
             for j, y in enumerate(years, start=1):
                 text_j = " ".join([cells[j]] + [row[j] for row in above if j < len(row)])
@@ -786,6 +805,10 @@ def check_coverage(facts: list[dict]) -> list[str]:
         for months in sorted({col(f)[1] for f in mine}):
             columns += sorted({col(f) for f in mine if col(f)[1] == months})[-2:]
         have = {(f["item"], col(f)) for f in mine}
+        if statement == "income_statement" and not any(f["item"].startswith("shares_") for f in mine):
+            # 주식 수를 손익계산서가 아니라 주석에만 적는 회사가 있다 (Alphabet: Note 12). 표에 주식 수 줄이
+            # 하나도 없으면 빠진 게 아니라 그 회사의 표 모양이다. 한 줄이라도 있는데 희석이 빠지면 그때는 빠진 것
+            items = [i for i in items if not i.startswith("shares_")]
         missing = [f"{i} {col_name(c)}" for i in items for c in columns if (i, c) not in have]
         if missing:
             gaps.append(f"{statement.replace('_', ' ')} missing {', '.join(missing)}")
