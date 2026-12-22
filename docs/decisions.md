@@ -6,22 +6,30 @@ Only choices with real alternatives are recorded here.
 
 ---
 
-## 060. Sample folders: "Copy to my folders" instead of private documents inside shared folders (Phase 11)
+## 060. Every user gets their own copy of the samples (Phase 11)
 
-**Context.** Beta feedback (docs/feedback.md 1.1): users want to add and remove filings in the sample
-companies. Sample folders are shared and admin-only (decision 053).
+**Context.** Beta feedback (docs/feedback.md 1.1, 2.3): users want to add and remove filings in the sample
+companies (an LRCX proxy statement could not be added). Sample folders were shared and admin-only
+(docs/design/auth.md), so no user could change them.
 
-**Decision.** A button on a sample folder creates a private copy for the user: company row with the
-user as owner, document rows, chunk files and Milvus vectors copied under the new ids. Nothing is parsed
-or embedded again, and the copy does not count against the upload quota. The user can then add, remove
-and move documents in the copy like any private folder.
+**Decision.** Each user gets a private copy of every sample at sign-up, and once at server start for
+users who signed up earlier (backend/ingest/samples.py). A copy is a company row owned by the user
+(`u{user}-{sample}`, `sample_of` = the original), document rows marked `sample_of`, chunk files and Milvus
+vectors copied under the new ids, and number facts copied. Nothing is parsed or embedded again (seconds,
+no cost, no upload quota). PDF files are shared with the original and deleted only when no document
+uses them. The originals stay readable but are listed only for the admin, so a company never shows twice.
+`sample_copies` records what each user received: a sample the user deleted does not come back at the
+next start; "Restore samples" brings back the missing ones. New samples added by the admin reach existing
+users at the next start; changes to an existing sample do not touch copies.
 
-**Alternatives.** Private documents inside a shared folder would feel more natural, but every reader of
-documents (search, routing, the comparison agent, the dashboard, history) would have to filter by owner,
-a wide change to access control for one feature.
+**Alternatives.** A "Copy to my folders" button per sample (the first version of this decision): one more
+step for users who mostly want to start using the app. Private documents inside the shared folder:
+every reader of documents (search, routing, the comparison agent, the dashboard, history) would have to
+filter by owner, a wide change to access control for one feature.
 
-**Consequences.** Copies take disk space and do not receive later changes to the sample. Access rules stay
-as they are: a folder is either shared or private.
+**Consequences.** Disk grows by the chunks, vectors and facts per user (about 2.4k vectors for 7 filings),
+not by PDFs. Copies do not receive later edits to a sample. The evals keep using the originals, which
+users cannot delete.
 
 ---
 

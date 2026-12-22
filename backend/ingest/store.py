@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS documents (
     updated_at         TEXT NOT NULL,
     UNIQUE (company_id, sha256)             -- 같은 폴더에 같은 파일 두 번 = 하나
 );
+CREATE TABLE IF NOT EXISTS sample_copies (  -- 누가 어느 샘플 문서를 받았나 (decision 060). 지운 샘플이 다시 생기지 않게
+    user_id       INTEGER NOT NULL,
+    sample_doc_id TEXT NOT NULL,
+    doc_id        TEXT NOT NULL,            -- 받은 복사본 (지금은 지워졌을 수도 있다)
+    copied_at     TEXT NOT NULL,
+    PRIMARY KEY (user_id, sample_doc_id)
+);
 CREATE TABLE IF NOT EXISTS answers (        -- 답변 기록 (Phase 10-7): 새로고침해도 남는다
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     kind        TEXT NOT NULL,              -- 'ask' (폴더 하나) | 'compare' (여러 회사)
@@ -76,14 +83,17 @@ MIGRATIONS = [("documents", "warning", "TEXT"), ("documents", "title", "TEXT"),
               ("documents", "replaces", "TEXT"),  # 옮기기: 이 문서가 ready가 되면 지울 옛 문서 (decision 040)
               # 소유권 (Phase 11-3, docs/design/auth.md). owner_id NULL = 공유 샘플 (모두 읽기, 관리자만 쓰기)
               ("companies", "owner_id", "INTEGER"), ("answers", "user_id", "INTEGER"),
-              ("feedback", "user_id", "INTEGER")]
+              ("feedback", "user_id", "INTEGER"),
+              # 사용자마다 받은 샘플 복사본 (decision 060): 원본 폴더 / 원본 문서 id
+              ("companies", "sample_of", "TEXT"), ("documents", "sample_of", "TEXT")]
 
 UNFINISHED = ("uploaded", "parsing", "chunking", "indexing", "extracting", "deleting")  # 재시작하면 마저 한다
 FEEDBACK_KINDS = ("metadata", "answer", "number", "other")
 
 # 예전 sources.json과 같은 모양의 dict를 돌려준다. 그래서 registry.py를 쓰던 코드는 그대로 동작한다.
 DOC_COLUMNS = """d.doc_id, d.company_id, c.name AS company, c.ticker, d.doc_type, d.fiscal_year, d.period_end,
-    d.file, d.sha256, d.exhibit_start_page, d.source_url, d.filing_url, d.status, d.error, d.warning, d.title, d.replaces, d.updated_at"""
+    d.file, d.sha256, d.exhibit_start_page, d.source_url, d.filing_url, d.status, d.error, d.warning, d.title, d.replaces,
+    d.sample_of, d.updated_at"""
 
 
 def now() -> str:
@@ -198,6 +208,18 @@ def rename_company(conn: sqlite3.Connection, company_id: str, name: str, ticker:
         cur = conn.execute("UPDATE companies SET name = ?, ticker = ? WHERE company_id = ?", (name, ticker, company_id))
     if cur.rowcount == 0:
         raise KeyError(company_id)
+
+
+def file_in_use(conn: sqlite3.Connection, file: str, except_doc: str) -> bool:
+    """다른 문서가 같은 PDF를 쓰나. 샘플 복사본은 원본의 PDF를 같이 쓴다: 하나를 지워도 파일은 남아야 한다."""
+    return conn.execute("SELECT 1 FROM documents WHERE file = ? AND doc_id != ? LIMIT 1",
+                        (file, except_doc)).fetchone() is not None
+
+
+def set_warning(conn: sqlite3.Connection, doc_id: str, warning: str | None) -> None:
+    """상태는 그대로 두고 경고만 바꾼다 (폴더 이름을 고쳐서 회사 불일치가 풀렸을 때)."""
+    with conn:
+        conn.execute("UPDATE documents SET warning = ?, updated_at = ? WHERE doc_id = ?", (warning, now(), doc_id))
 
 
 def delete_document(conn: sqlite3.Connection, doc_id: str) -> None:

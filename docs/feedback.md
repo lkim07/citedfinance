@@ -3,6 +3,45 @@
 Feedback from real users of the closed beta, newest round first. Each item: what the user reported,
 the cause we found (with evidence), what we did, and its status. Design choices link to docs/decisions.md.
 
+
+---
+
+## Round 2 (2026-12-21)
+
+**Source.** Same user, after a week of use.
+
+### 2.1 What works
+- Asked why operating income and net income grew at different rates; the answer found the tax
+  explanation in the filing. "Showing official SEC filings as evidence is far more trustworthy than a
+  general AI answer when investing money."
+
+### 2.2 Alphabet 10-Q: "numbers need review: 3 checks failed"
+<!-- - **Cause (reproduced with the statement table).** New wording: "Revenues" and "Cost of revenues"
+  (plural), "Sales and marketing", "General and administrative", EPS rows ending in "(Note 12)".
+  Share counts are not on Alphabet's income statement at all (only in Note 12).
+- **Plan.** Add the labels; decide how to treat share counts that live only in a note.
+- **Status.** Planned. -->
+- **Cause (reproduced with the statement table).** New wording: "Revenues" and "Cost of revenues"
+  (plural), "Sales and marketing", "General and administrative", EPS rows ending in "(Note 12)".
+  Share counts are only in Note 12. A hidden bug as well: the period header "Three Months Ended March 31,"
+  sits in the first column only (a merged cell in the PDF), so the 2026 column was read as 12 months.
+- **Fix.** Labels added; "(Note N)" stripped from labels; merged header cells filled to the right;
+  share counts are not required when the statement has no share rows at all. Regression tests.
+- **Status.** Fixed; reprocess on the server to confirm.
+
+### 2.3 Could not add an LRCX proxy statement
+- **Cause (likely).** LRCX is a shared sample folder, which only the admin can change (same root cause
+  as 1.1). DEF 14A uploads are supported. Waiting for the exact message.
+- **Plan.** Give every user their own copy of the samples at sign-up (extends decision 060).
+
+### 2.4 Amazon upload takes long
+- **Cause.** Embedding on the server CPU, measured at ~99% of processing time (1.3).
+- **Plan.** ONNX int8 embeddings (checked with the retrieval eval) and a progress count.
+
+### 2.5 Requests
+- Tell users they can upload their own filings (home page with product intro and how-to).
+- Contact page with a company email address.
+
 ---
 
 ## Round 1 (2026-12-20)
@@ -33,4 +72,23 @@ the cause we found (with evidence), what we did, and its status. Design choices 
   embedding alone took 70-160 s per filing during the restore drill (2 vCPUs, 237-505 chunks).
 - **Action.** Log the duration of each step (parsing, chunking, indexing, extracting), time one upload on
   the server, then fix the slowest step.
-- **Status.** Measuring.
+- **Measured (Apple 10-K, 123 pages, parse served from cache).** parsing 0.5 s, chunking 1.1 s,
+  indexing (CPU embedding) 148 s, extracting 0.0 s: embedding is about 99% of the time we control.
+  LlamaParse time for a new file is still to be measured.
+- **Next.** ONNX Runtime with an int8 ARM model for bge-small, accepted only if the retrieval eval
+  (quote recall 0.90, page recall 0.94) does not drop; then a progress count while indexing.
+- **Status.** Measured; fix in progress.
+
+### 1.4 Found while testing: Apple 10-K "numbers need review" (13 checks failed)
+- **Cause.** Apple splits revenue and cost into Products and Services and labels the totals
+  "Total net sales" and "Total cost of sales"; pretax income is "Income before provision for income
+  taxes". None were known labels, so revenue and cost were missing and every check that uses them failed.
+  The LLM fallback (decision 043) was also blocked: the keyword guard for pretax income required
+  "before income tax", which this wording does not contain.
+- **Fix.** Added Apple's income statement and cash flow labels; widened the pretax guard to
+  "before (provision for )?income tax"; added content signals for "acquisition of property" and
+  "ending balance". Regression test with Apple's statement table.
+- **Lesson.** A guard that is too narrow fails silently: the right mapping was proposed and rejected.
+  Fourth company, fourth set of new labels.
+- **Status.** Fixed; reprocess on the server to confirm.
+

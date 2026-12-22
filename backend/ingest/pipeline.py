@@ -157,7 +157,13 @@ def remove_outputs(doc: dict, milvus, collection: str, parser: str = "llamaparse
     for folder in (DATA / "parsed" / doc["doc_id"], DATA / "chunks" / doc["doc_id"]):
         shutil.rmtree(folder, ignore_errors=True)
     if doc["file"].startswith("uploads/"):  # 기본 제공 문서(sources.json)의 PDF는 지우지 않는다
-        storage.delete(doc["file"])  # 지우지 못해도(Windows의 열린 파일) 지우기 전체를 실패시키지 않는다
+        conn = store.connect()
+        try:
+            shared = store.file_in_use(conn, doc["file"], doc["doc_id"])  # 샘플 복사본과 원본은 PDF를 같이 쓴다
+        finally:
+            conn.close()
+        if not shared:
+            storage.delete(doc["file"])  # 지우지 못해도(Windows의 열린 파일) 지우기 전체를 실패시키지 않는다
 
 
 def find_exhibits(doc: dict, connect=store.connect) -> int | None:

@@ -11,7 +11,7 @@ import type { DragEvent } from "react";
 import type { Company, Doc, UploadResult } from "./api";
 import {
   ApiError, STEPS, canDelete, correctDoc, createCompany, deleteCompany, deleteDoc, docLabel, isWorking,
-  moveDoc, renameCompany, renameDoc, retryDoc, shareCompany, uploadDoc,
+  moveDoc, renameCompany, renameDoc, restoreSamples, retryDoc, shareCompany, uploadDoc,
 } from "./api";
 
 type Props = {
@@ -260,7 +260,17 @@ export function Folders(props: Props) {
           </div>
         </form>
       ) : (
-        <button type="button" className="link" onClick={() => edit({ kind: "new-folder" })}>+ New folder</button>
+        <div className="row">
+          <button type="button" className="link" onClick={() => edit({ kind: "new-folder" })}>+ New folder</button>
+          {!isAdmin && (
+            <button type="button" className="link" disabled={busy} title="Bring back sample filings you deleted"
+              onClick={() => run(async () => {
+                const { restored } = await restoreSamples();
+                setMessage(restored.length ? `Restored ${restored.length} sample filing(s).` : "All samples are already here.");
+                if (companyId) onChanged(companyId); else onDeleted(""); // 폴더 목록을 다시 받는다
+              })}>Restore samples</button>
+          )}
+        </div>
       )}
 
       {current && (

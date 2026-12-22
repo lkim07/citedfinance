@@ -262,3 +262,27 @@ def test_move_conflicts_and_rules(client, tmp_path):
     assert (tmp_path / "uploads" / "amat" / "amat-10k-fy2025.pdf").exists()  # 그 폴더의 PDF도 그대로
     assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "lrcx"}).status_code == 400
     assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "nope"}).status_code == 404
+
+def test_google_folder_accepts_alphabet_cover(client):
+    """베타 피드백 2차: 'Google' 폴더에 Alphabet 10-Q를 올렸더니 회사 불일치 경고가 떴다."""
+    folder("goog", "Google", "GOOGL")
+    r = upload(client, cover_pdf(name="Alphabet Inc."), company="goog")
+    assert r.status_code == 202, r.text  # 받았고 처리 대기
+    assert not (r.json()["document"]["warning"] or "").startswith("company mismatch")
+
+
+def test_renaming_the_folder_clears_the_mismatch(client):
+    """폴더 이름을 표지의 회사로 고치면 경고가 사라진다. 다른 경고는 남는다."""
+    r = upload(client, cover_pdf(name="Applied Materials, Inc.", fy_line="For the fiscal year ended October 26, 2025"))
+    doc_id = r.json()["document"]["doc_id"]
+    warning = r.json()["document"]["warning"]
+    assert warning.startswith("company mismatch")
+    with store.connect() as c:
+        store.set_status(c, doc_id, "ready", warning=f"{warning}; numbers need review: 1 check(s) failed")
+
+    assert client.patch("/companies/lrcx", json={"name": "Something Else"}).status_code == 200
+    w = client.get(f"/documents/{doc_id}").json()["warning"]
+    assert "but this folder is 'Something Else'" in w  # 아직 다르다: 새 이름으로 고쳐 쓴다
+
+    assert client.patch("/companies/lrcx", json={"name": "Applied Materials"}).status_code == 200
+    assert client.get(f"/documents/{doc_id}").json()["warning"] == "numbers need review: 1 check(s) failed"

@@ -35,6 +35,7 @@ EXTRA_ORIGINS = {o.strip() for o in os.environ.get("ALLOWED_ORIGINS", DEV_ORIGIN
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 router = APIRouter()
+ON_SIGNUP: list = []  # 가입 직후 부를 함수들 (user_id). main.py가 샘플 복사를 건다: 인증 코드는 문서를 모른다
 
 
 def db():
@@ -73,6 +74,11 @@ def signup(body: SignupIn, response: Response):
             uid = accounts.signup(conn, body.email, body.password, body.invite_code, body.name)
         except accounts.AuthError as e:
             raise HTTPException(400, str(e)) from e
+        for hook in ON_SIGNUP:
+            try:
+                hook(uid)
+            except Exception as e:  # noqa: BLE001 - 샘플 복사가 실패해도 가입은 된다 (다시 받기 버튼이 있다)
+                print(f"[signup] hook failed for user {uid}: {e}", flush=True)
         set_cookie(response, accounts.create_session(conn, uid))
         return accounts.public(accounts.get_user(conn, uid))
 
