@@ -50,6 +50,15 @@ the cause we found (with evidence), what we did, and its status. Design choices 
   the folder to "Alphabet" did not clear it. (It never blocked the upload; it only looked like an error.)
 - **Fix.** A small alias table (google → alphabet, facebook → meta platforms) before comparing; renaming
   a folder re-checks the mismatch warning of its documents, dropping it when the names now match.
+- **Status.** Fixed. A 'Rename folder to …' button fixes a wrong warning in one click (decision 061).
+
+### 2.7 Google folder with only a 10-Q: no dashboard, Ask 500, compare said "no numbers"
+- **Cause.** The dashboard, the net-income bridge and the comparison basis all assumed a 10-K. The bridge
+  took max() of an empty list of 10-Ks (500). A 10-Q has the same year twice (3 and 9 months), which code
+  keyed by (item, year) silently overwrote.
+- **Fix.** The dashboard stays 10-K only; a 10-Q-only folder says why and points to Ask, and the
+  dashboard appears by itself when a 10-K is added. Compare basis is TTM > fiscal year > latest quarter,
+  never mixing period lengths. The bridge skips folders with no 10-K (decision 062).
 - **Status.** Fixed.
 
 ---

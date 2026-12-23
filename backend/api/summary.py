@@ -64,19 +64,12 @@ def gross_margin(income: dict, year: int) -> tuple[float, list[dict]] | None:
     return None
 
 
-def fiscal(year: int) -> str:
-    return f"FY{year}"
-
-
-def waterfall(facts: list[dict], year: int, name=fiscal, in_period: str | None = None) -> dict:
-    """막대마다 시작과 끝 높이(누적)를 계산한다. 화면은 그대로 그리기만 한다.
-
-    name: 기간 이름 (10-K 'FY2025', 10-Q '3M to Sep 2026'). in_period: "Why?" 질문에 붙는 기간.
-    """
+def waterfall(facts: list[dict], year: int) -> dict:
+    """막대마다 시작과 끝 높이(누적)를 계산한다. 화면은 그대로 그리기만 한다."""
     b = net_income_bridge(facts, year)
     income = {(f["item"], f["period"]): f for f in statement(facts, "income_statement")}
     target = b["target"]  # 비지배지분이 있으면 '주주 몫 순이익'이 양 끝 막대다
-    bars = [{"item": target, "label": f"{name(b['prior_year'])} net income", "kind": "total",
+    bars = [{"item": target, "label": f"FY{b['prior_year']} net income", "kind": "total",
              "start": 0, "end": b["net_income_prior"], "value": b["net_income_prior"],
              "fact": income[(target, b["prior_year"])]}]
     running = b["net_income_prior"]
@@ -90,17 +83,17 @@ def waterfall(facts: list[dict], year: int, name=fiscal, in_period: str | None =
         bars.append({"item": d["item"], "label": d["label"].split(": ")[-1], "kind": "up" if d["contribution"] > 0 else "down",
                      "start": running, "end": running + d["contribution"], "value": d["contribution"],
                      "current": d["current"], "prior": d["prior"], "fact": fact,
-                     "question": why_question(d, year, in_period)})
+                     "question": why_question(d, year)})
         running += d["contribution"]
-    bars.append({"item": target, "label": f"{name(year)} net income", "kind": "total",
+    bars.append({"item": target, "label": f"FY{year} net income", "kind": "total",
                  "start": 0, "end": b["net_income"], "value": b["net_income"],
                  "fact": income[(target, year)]})
     return {"year": year, "prior_year": b["prior_year"], "change": b["change"], "bars": bars,
             "unit": income[(target, year)]["unit"]}
 
 
-def why_question(driver: dict, year: int, in_period: str | None = None) -> str:
+def why_question(driver: dict, year: int) -> str:
     """막대 옆 "Why?" 버튼이 Ask 탭에 넘길 질문. 브리지 분해가 아니라 그 항목의 원인을 묻는다."""
     label = driver["label"].split(": ")[-1]
     direction = "increase" if driver["current"] > driver["prior"] else "decrease"
-    return f"Why did {label[0].lower() + label[1:]} {direction} {in_period or f'in fiscal {year}'}?"
+    return f"Why did {label[0].lower() + label[1:]} {direction} in fiscal {year}?"

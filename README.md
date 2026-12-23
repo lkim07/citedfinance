@@ -175,7 +175,7 @@ is planned before these numbers are final ([backlog](docs/backlog.md)).
   quotas are checked before any paid API call. Design: [`docs/design/auth.md`](docs/design/auth.md).
 - **62 recorded design decisions** with context, alternatives and consequences:
   [`docs/decisions.md`](docs/decisions.md).
-- **330 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
+- **327 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
 
 ## Tech stack
 

@@ -6,31 +6,31 @@ Only choices with real alternatives are recorded here.
 
 ---
 
-## 062. 10-Q on the dashboard and a third comparison basis: the latest quarter (Phase 11)
+## 062. 10-Q-only folders: the dashboard explains, comparisons use the latest quarter (Phase 11)
 
 **Context.** Beta feedback (docs/feedback.md 2.7): a folder with only an Alphabet 10-Q showed "No processed
-10-K", Ask failed with a 500, and a comparison said the company had no numbers. The dashboard, the
-net-income bridge and the comparison basis (decision 048: TTM, else fiscal year) all assumed a 10-K. A 10-Q
-also has the same year twice (3 months and 9 months year to date), and code that looks numbers up by
-(item, year) silently overwrote one with the other.
+10-K", Ask failed with a 500, and a comparison said the company had no numbers. The net-income bridge and the
+comparison basis (decision 048: TTM, else fiscal year) assumed a 10-K. A 10-Q also has the same year twice
+(3 months and 9 months year to date), and code that looks numbers up by (item, year) silently overwrites one
+with the other.
 
-**Decision.** For a 10-Q, use only its shortest columns: the latest quarter against the same quarter a year
-earlier (`bridge.latest_quarter`). The dashboard shows it as "3M to Sep 2026", with "10-Q, unaudited" in the
-period line; labels use the calendar year of the period end (Lam's September 2025 quarter is FY2026). The
-dashboard lists 10-Ks first, so when a 10-K is added to a folder that had only a 10-Q, it becomes the default
-view by itself. Comparisons pick TTM when every company has it, else fiscal year when every company has a
-10-K, else the latest quarter when every company has a 10-Q. Periods of different length are never mixed: a
-company without the chosen basis is listed as unavailable, with what to upload. The bridge planner skips
-folders without a 10-K and answers from search.
+**Decision.** The dashboard stays 10-K only: a full, audited fiscal year. A folder with only 10-Qs says why
+("summaries need financial statements (10-K only)") and what works now (Ask); 10-Qs are not in the report
+picker. When a 10-K is added, the dashboard appears by itself (the document list is polled). Comparisons
+pick TTM when every company has it, else fiscal year when every company has a 10-K, else the latest quarter
+(the 10-Q's 3-month columns against the same quarter a year earlier, `bridge.latest_quarter`) when every
+company has a 10-Q. Periods of different length are never mixed: a company without the chosen basis is
+listed as unavailable, with what to upload. The bridge planner skips folders without a 10-K and answers from
+search.
 
-**Alternatives.** Dashboard for 10-Ks only: simpler and audited numbers only, but a user who uploads the
-latest 10-Q sees nothing (the case that triggered this). Year-to-date columns: their length changes from
-filing to filing (3, 6, 9 months), so neither filings nor quarters line up, and a weak latest quarter hides
-inside a strong year to date.
+**Alternatives.** A quarter view on the dashboard ("3M to Sep 2026, unaudited"): built and tried, then
+dropped by the product owner. A second kind of dashboard is more to read and to trust, for numbers that are
+reviewed, not audited; one clear message is simpler. Year-to-date columns for comparisons: their length
+changes from filing to filing (3, 6, 9 months), and a weak latest quarter hides inside a strong year to date.
 
-**Consequences.** 10-Q numbers are reviewed, not audited, so the dashboard says so. Quarterly cash flow is
-not available (10-Q cash flow statements are year to date only), so cash flow metrics are null on the
-quarter basis. Metric sources now carry `months`, so a 3-month input no longer shows as 12 months.
+**Consequences.** Quarterly cash flow is not available (10-Q cash flow statements are year to date only), so
+cash flow metrics are null on the quarter basis. Metric sources now carry `months`, so a 3-month input no
+longer shows as 12 months.
 
 ---
 

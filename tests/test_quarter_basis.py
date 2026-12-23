@@ -71,3 +71,11 @@ def test_quarter_has_numbers_in_the_company_list(facts):
 def test_explicit_quarter_without_10q_is_an_error(facts):
     with pytest.raises(ToolError):
         get_metrics(context(facts, [base.ANNUAL]), "vlo", ["net_margin"], basis="quarter")
+
+
+def test_latest_quarter_keeps_only_three_month_columns(facts):
+    """10-Q에는 같은 해가 두 번 (3개월, 9개월 누적). 분기 기준은 3개월 열만 쓴다."""
+    q = latest_quarter(facts[base.QUARTER["doc_id"]])
+    assert {f["months"] for f in q} == {3} and {f["period"] for f in q} == {2025, 2026}
+    revenue = {f["period"]: f["value"] for f in q if f["item"] == "net_revenue"}
+    assert revenue == {2026: 46098.0, 2025: 32168.0}  # 9개월 누적(122,955)이 아니다
