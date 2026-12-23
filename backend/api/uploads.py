@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 
 import storage
 import store
-from access import company_for, describe, document_for, readable_company_ids
+from access import company_for, describe, document_for, listed, readable_company_ids
 from auth_api import check_quota, count_usage, current_user
 from detect import cover_text, detect_cover, fiscal_year_of, same_company
 
@@ -41,6 +41,30 @@ MAX_PAGES = 400
 COMPANY_ID = re.compile(r"^[a-z0-9][a-z0-9-]{1,31}$")  # 필터 문자열과 파일 경로에 들어가므로 좁게 허용한다
 
 MISMATCH = "company mismatch: "  # pipeline.KEEP_WARNINGS와 같아야 한다 (다시 처리해도 남는 경고)
+COVER_SAYS = re.compile(r"cover page says '(.*)', but this folder is ")
+
+
+def mismatch_warning(cover_name: str, folder_name: str) -> str:
+    return f"{MISMATCH}cover page says '{cover_name}', but this folder is '{folder_name}'"
+
+
+def recheck_mismatch(conn, company_id: str, folder_name: str) -> None:
+    """폴더 이름을 바꾸면 그 폴더 문서들의 회사 불일치 경고를 다시 판단한다 (베타 피드백 2차).
+
+    경고에 적어 둔 표지의 회사 이름과 새 폴더 이름을 비교한다: 같으면 그 경고만 지우고, 다르면 새 이름으로
+    고쳐 쓴다. 다른 경고(숫자 검산 등)는 그대로 둔다.
+    """
+    for doc in store.list_documents(conn, company_id, status=None):
+        parts = (doc.get("warning") or "").split("; ")
+        kept = []
+        for w in parts:
+            m = COVER_SAYS.search(w) if w.startswith(MISMATCH) else None
+            if m and same_company(m.group(1), folder_name):
+                continue
+            kept.append(mismatch_warning(m.group(1), folder_name) if m else w)
+        new = "; ".join(w for w in kept if w) or None
+        if new != doc.get("warning"):
+            store.set_warning(conn, doc["doc_id"], new)
 # 받는 문서: 연차보고서, 분기보고서, 주주총회 안내서(프록시). doc_id에 들어가는 짧은 이름 (decision 041, 048)
 DOC_TYPES = {"10-K": "10k", "10-Q": "10q", "DEF 14A": "def14a"}
 # main.py가 서버를 켤 때 넣는다. 테스트는 가짜를 넣는다.
@@ -70,14 +94,14 @@ class CompanyIn(BaseModel):
 
 @router.get("/companies")
 def list_companies(user: dict = Depends(current_user)):
-    """공유 샘플 + 내 폴더. 화면은 read_only로 업로드, 이름 바꾸기, 지우기 버튼을 감춘다."""
+    """내 폴더 (샘플 복사본 포함). 관리자는 샘플 원본도 본다 (access.listed, decision 060).
+    화면은 read_only로 업로드, 이름 바꾸기, 지우기 버튼을 감춘다."""
     with db() as conn:
         counts = {}
         for r in conn.execute("SELECT company_id, status, COUNT(*) n FROM documents GROUP BY company_id, status"):
             counts.setdefault(r["company_id"], {})[r["status"]] = r["n"]
-        mine = readable_company_ids(conn, user)
         return [{**describe(c, user), "documents": counts.get(c["company_id"], {})}
-                for c in store.list_companies(conn) if c["company_id"] in mine]
+                for c in store.list_companies(conn) if listed(c, user)]
 
 
 @router.post("/companies", status_code=201)
@@ -122,13 +146,19 @@ def rename_company(company_id: str, body: CompanyRename, user: dict = Depends(cu
     with db() as conn:
         company_for(conn, user, company_id, write=True)
         store.rename_company(conn, company_id, body.name.strip(), (body.ticker or "").strip().upper() or None)
+        recheck_mismatch(conn, company_id, body.name.strip())
         return describe(store.get_company(conn, company_id), user)
+
+
+def is_built_in(doc: dict) -> bool:
+    """sources.json으로 들어온 원본 문서 (PDF가 uploads/ 밖에 있다). 그 복사본(sample_of)은 아니다."""
+    return not doc["file"].startswith("uploads/") and not doc.get("sample_of")
 
 
 def request_delete(conn, doc: dict) -> None:
     """지우기(처리 중이면 취소) 요청: 표시하고 워커에게 넘긴다. 워커가 단계 사이에서 보고 멈춘 뒤 지운다."""
-    if not doc["file"].startswith("uploads/"):
-        # 기본 제공 문서는 평가 골든셋이 기대고 있다: 화면에서 지우지 않는다
+    if is_built_in(doc):
+        # 기본 제공 문서(원본)는 평가 골든셋이 기대고 있다: 화면에서 지우지 않는다. 사용자의 복사본은 지울 수 있다
         raise HTTPException(403, "built-in sample documents cannot be deleted")
     if doc["status"] != "deleting":
         store.mark_deleting(conn, doc["doc_id"])
@@ -149,7 +179,7 @@ def delete_company(company_id: str, user: dict = Depends(current_user)):
         if not docs:
             store.delete_company(conn, company_id)
             return JSONResponse({"deleted": company_id}, status_code=200)
-        if any(not d["file"].startswith("uploads/") for d in docs):
+        if any(is_built_in(d) for d in docs):
             raise HTTPException(403, "this folder has built-in sample documents and cannot be deleted")
         store.mark_company_deleting(conn, company_id)
         for d in docs:
@@ -252,8 +282,8 @@ def upload_document(company_id: str, file: UploadFile = File(...),
             if not created:  # 같은 폴더에 같은 파일: 다시 처리하지 않고 있는 문서를 돌려준다
                 return JSONResponse({"document": saved, "created": False, "detected": cover}, status_code=200)
             if not same_company(cover["company_name"], company["name"]):
-                store.set_status(conn, doc_id, "uploaded", warning=f"{MISMATCH}cover page says "
-                                 f"'{cover['company_name']}', but this folder is '{company['name']}'")
+                store.set_status(conn, doc_id, "uploaded",
+                                 warning=mismatch_warning(cover["company_name"], company["name"]))
             saved = store.get_document(conn, doc_id)
 
         storage.put(doc["file"], tmp)  # 임시 파일(서버 디스크) -> 저장소 (Phase 11-2b)
@@ -396,8 +426,7 @@ def move_document(doc_id: str, body: MoveIn, user: dict = Depends(current_user))
             store.rename_document(conn, new_id, doc["title"])
         cover = read_cover(storage.local_path(new["file"]))
         if not same_company(cover["company_name"], company["name"]):  # 옮긴 곳도 맞지 않으면 다시 알린다
-            store.set_status(conn, new_id, "uploaded", warning=f"{MISMATCH}cover page says "
-                             f"'{cover['company_name']}', but this folder is '{company['name']}'")
+            store.set_status(conn, new_id, "uploaded", warning=mismatch_warning(cover["company_name"], company["name"]))
         # 어느 폴더에 잘못 올리는지 모아 두면 나중에 표지로 폴더를 추천할 수 있다
         store.add_feedback(conn, "metadata", "document moved to another folder", new_id,
                            {"from": doc["company_id"], "to": target, "old_doc_id": doc_id}, user_id=user["id"])

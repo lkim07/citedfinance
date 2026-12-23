@@ -34,9 +34,11 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  // 대시보드는 재무제표가 있는 10-K, 처리가 끝난 것만. 최신 리포트부터
+  // 대시보드는 감사받은 1년치(10-K)만, 처리가 끝난 것만. 최신부터 (decision 062).
+  // 10-Q만 있던 폴더에 10-K가 ready가 되면 폴링이 새 목록을 내려 주고, 대시보드가 저절로 나타난다.
   const reports = docs.filter((d) => d.doc_type === "10-K" && d.status === "ready")
     .sort((a, b) => (b.fiscal_year ?? 0) - (a.fiscal_year ?? 0));
+  const quarterOnly = docs.some((d) => d.doc_type === "10-Q" && d.status === "ready");
   const doc = reports.find((d) => d.doc_id === docIds[companyId]) ?? reports[0];
   const docId = doc?.doc_id ?? null;
   const key = doc ? cacheKey(doc) : null;
@@ -72,8 +74,15 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
   const bar = selectedIndex >= 0 ? bars[selectedIndex] : null;
 
   if (!doc) {
+    const processing = docs.some((d) => d.status !== "ready" && d.status !== "failed");
+    if (!processing && quarterOnly) {  // 10-Q만 있는 폴더: 이유와 지금 할 수 있는 것을 알려 준다
+      return <section className="dashboard">
+        <p className="warn">⚠ No dashboard for this folder: summaries need financial statements (10-K only).</p>
+        <p className="hint">You can still ask questions about its 10-Q in the Ask tab. The dashboard appears
+          when a 10-K is added.</p></section>;
+    }
     return <section className="dashboard"><p className="hint">
-      {docs.some((d) => d.status !== "ready" && d.status !== "failed")
+      {processing
         ? "A report is still being processed. The dashboard appears when it is ready."
         : "No processed 10-K in this folder yet. Upload one on the left."}
     </p></section>;
@@ -94,7 +103,8 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
   if (error) {
     // 숫자 검사를 통과하지 못한 문서: 숫자를 저장하지 않았다 (decision 034). 질문은 된다
     return <section className="dashboard"><div className="dash-head">{picker}</div>
-      <p className="warn">⚠ No dashboard for this report: {doc.warning ?? error}</p>
+      <p className="warn">⚠ No dashboard for this report: {error}</p>
+      {doc.warning && <p className="warn">⚠ {doc.warning}</p>}
       <p className="hint">You can still ask questions about it in the Ask tab.</p></section>;
   }
   if (!summary) return <section className="dashboard"><p className="hint">Loading the financial statements…</p></section>;

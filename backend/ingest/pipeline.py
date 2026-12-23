@@ -20,6 +20,7 @@ import traceback
 from collections.abc import Callable
 
 import store
+import time
 
 STEPS = ("parsing", "chunking", "indexing", "extracting")
 NUMBERS = "numbers need review: "
@@ -68,12 +69,16 @@ def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.con
             if not store.advance(conn, doc_id, step, warning="; ".join(warnings) or None):
                 return remove(conn, doc_id, remover, on_removed)  # 처리 중에 취소됐다: 이 단계 앞에서 멈춘다
             doc = store.get_document(conn, doc_id)  # 사용자가 메타데이터를 고쳤을 수 있다: 매번 새로 읽는다
+            
+            started = time.perf_counter()
             try:
                 steps[step](doc)
             except NumbersNeedReview as e:
                 if step != "extracting":
                     raise
                 warnings.append(f"{NUMBERS}{e}")
+            print(f"[pipeline] {doc_id} {step}: {time.perf_counter() - started:.1f}s", flush=True)
+
         if not store.advance(conn, doc_id, "ready", warning="; ".join(warnings) or None):
             return remove(conn, doc_id, remover, on_removed)
         if old := doc.get("replaces"):
@@ -152,7 +157,13 @@ def remove_outputs(doc: dict, milvus, collection: str, parser: str = "llamaparse
     for folder in (DATA / "parsed" / doc["doc_id"], DATA / "chunks" / doc["doc_id"]):
         shutil.rmtree(folder, ignore_errors=True)
     if doc["file"].startswith("uploads/"):  # 기본 제공 문서(sources.json)의 PDF는 지우지 않는다
-        storage.delete(doc["file"])  # 지우지 못해도(Windows의 열린 파일) 지우기 전체를 실패시키지 않는다
+        conn = store.connect()
+        try:
+            shared = store.file_in_use(conn, doc["file"], doc["doc_id"])  # 샘플 복사본과 원본은 PDF를 같이 쓴다
+        finally:
+            conn.close()
+        if not shared:
+            storage.delete(doc["file"])  # 지우지 못해도(Windows의 열린 파일) 지우기 전체를 실패시키지 않는다
 
 
 def find_exhibits(doc: dict, connect=store.connect) -> int | None:

@@ -86,6 +86,11 @@ docs/decisions.md when it is decided, and delete it here when it is done.
   package with absolute imports would fix it; it touches every file, so do it in a quiet moment,
   not mid-phase.
 
+## Upload without choosing a folder (Phase 12 candidate)
+- Drop a PDF anywhere: read the cover, put it in the folder of the same company, or offer a new folder named
+  after the cover. Decision 061 keeps folder names required for now and fixes wrong warnings with a button.
+- Match on the SEC CIK or ticker when available, not only the name (brand vs legal name).
+
 ## Market overview (Phase 12 candidate)
 - Preloaded operating-margin history for the current top-20 S&P 500 companies by market cap.
 - Source: SEC XBRL `companyfacts` API (free, structured). Coverage ~2009+, so 10–15 years, not 20.

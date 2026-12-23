@@ -53,7 +53,8 @@ Every company folder has an owner:
 
 | Folder | `companies.owner_id` | Who sees it | Who may change it |
 |---|---|---|---|
-| Shared sample (amat, lrcx, vlo) | NULL | everyone signed in | admin only |
+| Sample original (amat, lrcx, vlo) | NULL | everyone signed in (listed for the admin only) | admin only |
+| Sample copy (`u7-amat`, decision 060) | the user's id | that user | that user |
 | User folder (also the admin's) | the user's id | that user | that user |
 
 Every new folder starts private, the admin's too. Only the admin can turn one of their folders into a
@@ -62,7 +63,7 @@ users' private folders. To see the app as a normal user, the admin uses a second
 
 Rules, enforced in one dependency that every endpoint uses:
 
-- List folders: shared + mine.
+- List folders: mine (sample copies included); the admin also sees the sample originals.
 - Read (dashboard, PDF, ask, compare, answer history): shared or mine.
 - Write (upload, rename, delete, move, reprocess): mine only (shared: admin only).
 - Someone else's folder answers **404**, not 403, so folder ids cannot be probed. A shared sample that
@@ -155,7 +156,8 @@ python backend/auth/admin.py adopt-answers --email ...             # answers sav
 
 - Login and sign-up screens; `GET /me` on start decides which screen to show.
 - Any 401 returns to the login screen.
-- Shared sample folders are marked and have no upload/rename/delete actions.
+- Sample originals (admin only) are marked and read-only for others; users work in their copies.
+- "Restore samples" brings back sample filings the user deleted (decision 060).
 - Remaining questions and uploads are shown near the input; a 429 shows when it resets.
 
 ## Tests to write

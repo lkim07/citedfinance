@@ -74,7 +74,7 @@ def folder_ids(client):
 
 def test_owner_sees_and_changes_their_folder(client):
     as_user(client, ALICE)
-    assert folder_ids(client) == ["u1-acme", "vlo"]
+    assert folder_ids(client) == ["u1-acme"]  # 샘플 원본(vlo)은 목록에 없다: 사용자는 복사본을 받는다 (decision 060)
     assert client.get("/companies/u1-acme/documents").status_code == 200
     assert client.patch("/companies/u1-acme", json={"name": "Acme Corp"}).status_code == 200
     assert client.post("/ask", json={"question": "Why?", "company_id": "u1-acme"}).status_code == 200
@@ -83,7 +83,7 @@ def test_owner_sees_and_changes_their_folder(client):
 def test_other_users_get_404_everywhere(client):
     """Bob은 Alice의 폴더가 있는지조차 알 수 없다: 보기, 바꾸기, 질문, 비교, 피드백, 옮기기 모두 404 (비교는 400)."""
     as_user(client, BOB)
-    assert folder_ids(client) == ["vlo"]
+    assert folder_ids(client) == []
     doc = "u1-acme-10k-fy2025"
     checks = {
         "documents": client.get("/companies/u1-acme/documents"),
@@ -115,8 +115,7 @@ def test_compare_refuses_companies_the_user_cannot_see(client):
 
 def test_shared_samples_are_read_only_for_users(client):
     as_user(client, BOB)
-    vlo = next(c for c in client.get("/companies").json() if c["company_id"] == "vlo")
-    assert vlo["shared"] is True and vlo["read_only"] is True
+    assert "vlo" not in folder_ids(client)  # 목록에는 없다 (복사본을 본다). 읽기는 된다, 바꾸기는 안 된다
     assert client.get("/companies/vlo/documents").status_code == 200
     assert client.post("/ask", json={"question": "Why?", "company_id": "vlo"}).status_code == 200
     assert client.patch("/companies/vlo", json={"name": "Mine"}).status_code == 403
@@ -137,13 +136,14 @@ def test_only_the_admin_shares_and_unshares(client):
     assert shared["shared"] is True and shared["read_only"] is False  # 관리자는 공유 샘플도 바꿀 수 있다
 
     as_user(client, BOB)
-    assert "u9-mpc" in folder_ids(client)  # 공유하자 모두에게 보인다
+    assert "u9-mpc" not in folder_ids(client)  # 공유 = 샘플 원본: 사용자에게는 복사본으로 간다
+    assert client.get("/companies/u9-mpc/documents").status_code == 200  # 읽을 수는 있다
     assert client.patch("/companies/u9-mpc", json={"name": "Mine"}).status_code == 403
 
     as_user(client, ADMIN)
     assert client.post("/companies/u9-mpc/share", json={"shared": False}).json()["shared"] is False
     as_user(client, BOB)
-    assert "u9-mpc" not in folder_ids(client)  # 다시 관리자의 비공개 폴더
+    assert client.get("/companies/u9-mpc/documents").status_code == 404  # 다시 관리자의 비공개 폴더
 
 
 def test_everything_needs_a_session(client):

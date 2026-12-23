@@ -6,6 +6,82 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 062. 10-Q-only folders: the dashboard explains, comparisons use the latest quarter (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 2.7): a folder with only an Alphabet 10-Q showed "No processed
+10-K", Ask failed with a 500, and a comparison said the company had no numbers. The net-income bridge and the
+comparison basis (decision 048: TTM, else fiscal year) assumed a 10-K. A 10-Q also has the same year twice
+(3 months and 9 months year to date), and code that looks numbers up by (item, year) silently overwrites one
+with the other.
+
+**Decision.** The dashboard stays 10-K only: a full, audited fiscal year. A folder with only 10-Qs says why
+("summaries need financial statements (10-K only)") and what works now (Ask); 10-Qs are not in the report
+picker. When a 10-K is added, the dashboard appears by itself (the document list is polled). Comparisons
+pick TTM when every company has it, else fiscal year when every company has a 10-K, else the latest quarter
+(the 10-Q's 3-month columns against the same quarter a year earlier, `bridge.latest_quarter`) when every
+company has a 10-Q. Periods of different length are never mixed: a company without the chosen basis is
+listed as unavailable, with what to upload. The bridge planner skips folders without a 10-K and answers from
+search.
+
+**Alternatives.** A quarter view on the dashboard ("3M to Sep 2026, unaudited"): built and tried, then
+dropped by the product owner. A second kind of dashboard is more to read and to trust, for numbers that are
+reviewed, not audited; one clear message is simpler. Year-to-date columns for comparisons: their length
+changes from filing to filing (3, 6, 9 months), and a weak latest quarter hides inside a strong year to date.
+
+**Consequences.** Quarterly cash flow is not available (10-Q cash flow statements are year to date only), so
+cash flow metrics are null on the quarter basis. Metric sources now carry `months`, so a 3-month input no
+longer shows as 12 months.
+
+---
+
+## 061. Company name check: a warning with a one-click fix, never a block (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 2.6): a "Google" folder warned that the cover says "Alphabet
+Inc.". The warning never blocked anything, but it looked like the cause of other failures (decision 062), and
+renaming the folder did not clear it.
+
+**Decision.** Keep the check, because it catches real mistakes (an Apple 10-K in the Valero folder would mix
+two companies' numbers in trends and comparisons). Brand names that differ from the legal name go through a
+small alias table first (google -> alphabet, facebook -> meta platforms). When the names still differ, the
+warning has a button "Rename folder to '<cover name>'"; renaming a folder re-checks its documents' warnings.
+Folder names stay required at creation.
+
+**Alternatives.** No check: wrong-folder uploads would go unnoticed. Name new folders from the first cover:
+needs an optional name at creation, a bigger change for little gain once the button exists. Filing uploads
+into folders by the cover alone is in the backlog.
+
+**Consequences.** A wrong warning costs one click. The alias table grows only with companies that actually
+caused confusion.
+
+---
+
+## 060. Every user gets their own copy of the samples (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 1.1, 2.3): users want to add and remove filings in the sample
+companies (an LRCX proxy statement could not be added). Sample folders were shared and admin-only
+(docs/design/auth.md), so no user could change them.
+
+**Decision.** Each user gets a private copy of every sample at sign-up, and once at server start for
+users who signed up earlier (backend/ingest/samples.py). A copy is a company row owned by the user
+(`u{user}-{sample}`, `sample_of` = the original), document rows marked `sample_of`, chunk files and Milvus
+vectors copied under the new ids, and number facts copied. Nothing is parsed or embedded again (seconds,
+no cost, no upload quota). PDF files are shared with the original and deleted only when no document
+uses them. The originals stay readable but are listed only for the admin, so a company never shows twice.
+`sample_copies` records what each user received: a sample the user deleted does not come back at the
+next start; "Restore samples" brings back the missing ones. New samples added by the admin reach existing
+users at the next start; changes to an existing sample do not touch copies.
+
+**Alternatives.** A "Copy to my folders" button per sample (the first version of this decision): one more
+step for users who mostly want to start using the app. Private documents inside the shared folder:
+every reader of documents (search, routing, the comparison agent, the dashboard, history) would have to
+filter by owner, a wide change to access control for one feature.
+
+**Consequences.** Disk grows by the chunks, vectors and facts per user (about 2.4k vectors for 7 filings),
+not by PDFs. Copies do not receive later edits to a sample. The evals keep using the originals, which
+users cannot delete.
+
+---
+
 ## 059. PDFs stay on the server disk; S3 holds backups (Phase 11-4)
 
 **Context.** The plan was to store uploaded PDFs in S3 (PDF_STORAGE=s3). Parsing and the PDF viewer read
@@ -201,7 +277,7 @@ call. Cost is a few KB of SQLite per answer. Saving failures never block the ans
 **Context.** Comparing companies by fiscal year leaves periods up to six months apart (Lam ends in June,
 Valero in December), and results can change a lot in that gap: Valero's net margin was 1.9% for FY2025
 and 8.4% for the twelve months to September 2026. The principle chosen in 10-1: compare on TTM when every
-company has it, otherwise by fiscal year with the end dates shown.
+company has it, otherwise by fiscal year with the end dates shown. (Extended by decision 062: the latest quarter is a third basis.)
 
 **Decision.**
 - Upload accepts 10-Q. The cover gives the quarter end date but not the fiscal quarter or year, so the

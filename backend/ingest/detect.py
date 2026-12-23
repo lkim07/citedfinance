@@ -114,11 +114,16 @@ def name_key(name: str) -> str:
     return " ".join(w for w in words if w not in SUFFIXES)
 
 
+# 사람들이 부르는 이름과 공시의 법인 이름이 다른 회사 (베타 피드백 2차: 'Google' 폴더에 Alphabet 10-Q).
+# 같은 이름 열쇠로 바꿔서 비교한다. 경고를 줄이려는 표이지 회사 목록이 아니다: 실제로 헷갈린 경우만 넣는다
+ALIASES = {"google": "alphabet", "facebook": "meta platforms"}
+
+
 def same_company(cover_name: str | None, folder_name: str) -> bool:
     """표지의 회사와 폴더의 회사가 같아 보이나. 못 읽었으면 판단하지 않는다(True)."""
     if not cover_name:
         return True
-    a, b = name_key(cover_name), name_key(folder_name)
+    a, b = (ALIASES.get(k, k) for k in (name_key(cover_name), name_key(folder_name)))
     return bool(a and b) and (a == b or a in b or b in a)
 
 

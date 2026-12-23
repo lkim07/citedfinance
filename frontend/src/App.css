@@ -12,8 +12,9 @@ main { flex: 1; display: grid; min-height: 0; } /* 열 폭은 App.tsx가 정한�
 .divider:hover, .divider:focus-visible { background: #1f6feb; outline: none; }
 
 .answer-panel { padding: 16px 20px; overflow-y: auto; }
-.answer-panel form { display: flex; gap: 8px; align-items: flex-start; }
-.answer-panel textarea { flex: 1; font: inherit; padding: 8px; border: 1px solid #d0d7de; border-radius: 6px; resize: vertical; }
+.answer-panel form { display: flex; gap: 8px; align-items: flex-start; flex-wrap: wrap; }
+.answer-panel form .hint { flex-basis: 100%; }
+.answer-panel textarea { flex: 1; min-width: 0; font: inherit; padding: 8px; border: 1px solid #d0d7de; border-radius: 6px; resize: vertical; }
 button { font: inherit; cursor: pointer; }
 .answer-panel form button { padding: 8px 16px; border: 0; border-radius: 6px; background: #1f6feb; color: white; }
 .answer-panel form button:disabled { background: #8c959f; cursor: default; }

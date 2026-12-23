@@ -70,6 +70,19 @@ def statement(facts: list[dict], name: str) -> list[dict]:
     return [f for f in facts if f.get("statement", "income_statement") == name]
 
 
+def latest_quarter(facts: list[dict]) -> list[dict]:
+    """10-Q의 손익계산서에서 분기(가장 짧은 기간, 보통 3개월) 열만: 올해 분기와 작년 같은 분기.
+
+    10-Q에는 같은 해가 두 번 나온다 (3개월, 9개월 누적). (항목, 연도)로 찾는 코드에 그대로 넘기면
+    하나가 조용히 덮인다. 누적은 분기마다 길이가 달라서(3, 6, 9개월) 문서끼리 비교할 수 없다 (decision 062).
+    """
+    income = statement(facts, "income_statement")
+    if not income:
+        return []
+    shortest = min(f.get("months") or 12 for f in income)
+    return [f for f in income if (f.get("months") or 12) == shortest]
+
+
 def net_income_bridge(facts: list[dict], year: int | None = None) -> dict:
     """facts: 한 리포트의 숫자들. year: 올해 (기본값: 그 리포트의 가장 최근 연도)."""
     facts = statement(facts, "income_statement")

@@ -8,6 +8,7 @@
     GET  /docs/{doc_id}/pdf   PDF 파일 (뷰어가 연다)
     GET  /reports/{doc_id}/summary   핵심 지표 + 순이익 워터폴 (숫자 테이블, LLM 없음)
     POST /ask                 질문 -> 답변 + 출처 + 하이라이트
+    POST /samples/restore     지운 샘플 다시 받기 (decision 060)
     회사 폴더, 업로드, 처리 상태, 피드백: uploads.py (Phase 9)
 """
 
@@ -98,6 +99,22 @@ def remove_document(doc: dict) -> None:
     remove_outputs(doc, deps.milvus, deps.collection)
 
 
+def give_samples(user_id: int | None = None, mode: str = "new") -> list[str]:
+    """샘플 복사 (samples.py). user_id 없이 부르면 모든 사용자에게 아직 받지 않은 샘플을 준다 (서버가 켜질 때)."""
+    import samples
+    import store
+    deps = STATE["deps"]
+    with closing(store.connect()) as conn:
+        if user_id is None:
+            made = [d for docs in samples.give_everyone(conn, deps.milvus, deps.collection).values() for d in docs]
+        else:
+            made = samples.give(conn, deps.milvus, deps.collection, user_id, mode)
+    if made:
+        refresh_registry()
+        print(f"[samples] copied {len(made)} sample document(s)", flush=True)
+    return made
+
+
 def build_worker():
     from pipeline import Worker, real_steps
     deps = STATE["deps"]
@@ -118,6 +135,11 @@ async def lifespan(app: FastAPI):
         uploads.WORKER["on_change"] = refresh_registry
         if compare.STATE["run_agent"] is None:  # 테스트는 가짜를 미리 넣어 둔다
             compare.configure(lambda: STATE["deps"])
+        auth_api.ON_SIGNUP.append(lambda uid: give_samples(uid))  # 가입하면 샘플 복사본을 받는다
+        try:
+            give_samples()  # 이미 가입한 사람, 새로 생긴 샘플 (받은 적 있는 샘플은 다시 주지 않는다)
+        except Exception as e:  # noqa: BLE001 - 샘플이 없어도 서버는 켜진다
+            print(f"[samples] could not copy samples at startup: {e}", flush=True)
     yield
     for pdf in STATE["deps"].pdfs.values():
         pdf.close()
@@ -139,6 +161,14 @@ class AskRequest(BaseModel):
     route: str = Field(default="cascade", pattern="^(none|rule|cascade|llm)$")
     decompose: bool = True
     company_id: str = Field(default="amat", pattern=r"^[a-z0-9][a-z0-9-]{1,31}$")  # 9-5에서 화면이 폴더를 고른다
+
+
+@app.post("/samples/restore")
+def restore_samples(user: dict = Depends(current_user)):
+    """지운 샘플 문서를 다시 받는다. 사용자가 올린 문서는 건드리지 않는다. 관리자는 원본을 직접 본다."""
+    if user.get("is_admin"):
+        return {"restored": []}
+    return {"restored": give_samples(user["id"], mode="restore")}
 
 
 @app.get("/health")

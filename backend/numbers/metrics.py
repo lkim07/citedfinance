@@ -163,7 +163,7 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
 
 
 def _fact_ref(f: dict) -> dict:
-    ref = {k: f.get(k) for k in ("doc_id", "item", "label", "period", "value", "unit", "page", "chunk_id")}
+    ref = {k: f.get(k) for k in ("doc_id", "item", "label", "period", "months", "value", "unit", "page", "chunk_id")}
     if f.get("sources"):  # TTM 숫자: 계산 재료 (10-K 1년치, 10-Q 올해 누적, 10-Q 작년 누적)
         ref["sources"] = f["sources"]
     return ref

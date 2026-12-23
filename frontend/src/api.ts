@@ -322,6 +322,7 @@ export type Company = {
   deleting?: number; // 1이면 지우는 중: 문서를 다 지우면 워커가 폴더도 지운다
   shared?: boolean; // 공유 샘플: 로그인한 누구나 본다 (Phase 11-3)
   read_only?: boolean; // 이 사용자는 바꿀 수 없다 (공유 샘플은 관리자만 바꾼다): 업로드, 이름, 지우기 버튼을 감춘다
+  sample_of?: string | null; // 샘플 복사본이면 원본 폴더 id (decision 060)
 };
 
 export const STEPS = ["uploaded", "parsing", "chunking", "indexing", "extracting", "ready"] as const;
@@ -372,6 +373,8 @@ export const listCompanyDocs = (companyId: string) => getJson<Doc[]>(`/companies
 /** 관리자만: 내 폴더를 공유 샘플로 (shared=true), 또는 다시 내 비공개 폴더로 */
 export const shareCompany = (companyId: string, shared: boolean) =>
   sendJson<Company>("POST", `/companies/${companyId}/share`, { shared });
+/** 지운 샘플 문서를 다시 받는다 (decision 060). 받은 문서 id 목록 */
+export const restoreSamples = () => sendJson<{ restored: string[] }>("POST", "/samples/restore", {});
 export const renameCompany = (companyId: string, name: string, ticker: string) =>
   sendJson<Company>("PATCH", `/companies/${companyId}`, { name, ticker: ticker || null });
 export const deleteCompany = (companyId: string) => request<unknown>(`/companies/${companyId}`, { method: "DELETE" });
