@@ -19,6 +19,17 @@ type Props = {
   onWhy: (question: string) => void;
 };
 
+/** 기간 설명. 분기는 감사받지 않은 숫자라는 것까지 적는다: 1년치와 헷갈리지 않게 */
+function periodText(s: Summary): string {
+  const wf = s.waterfall;
+  if (s.basis?.kind === "quarter") {
+    const first = wf.bars[0]?.label.replace(" net income", "") ?? String(wf.prior_year);
+    const last = wf.bars[wf.bars.length - 1]?.label.replace(" net income", "") ?? String(wf.year);
+    return `Latest quarter vs the same quarter a year earlier: ${first} → ${last} (10-Q, unaudited).`;
+  }
+  return `Fiscal ${wf.prior_year} → ${wf.year}.`;
+}
+
 /** 다시 처리된 문서는 숫자가 바뀌었을 수 있다: 처리 시각까지 열쇠에 넣는다 */
 const cacheKey = (d: Doc) => `${d.doc_id}@${d.updated_at}`;
 
@@ -34,9 +45,14 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
 
-  // 대시보드는 재무제표가 있는 10-K, 처리가 끝난 것만. 최신 리포트부터
-  const reports = docs.filter((d) => d.doc_type === "10-K" && d.status === "ready")
-    .sort((a, b) => (b.fiscal_year ?? 0) - (a.fiscal_year ?? 0));
+  // 재무제표가 있는 10-K와 10-Q, 처리가 끝난 것만 (decision 062).
+  // 10-K(감사받은 1년)가 먼저, 그다음 10-Q(최근 분기). 각각 최신부터.
+  // 그래서 10-Q만 있던 폴더에 10-K가 ready가 되면 기본 화면이 저절로 10-K로 바뀐다
+  // (폴링이 문서 목록을 새로 내려 주고, 사용자가 직접 고른 문서가 없으면 맨 앞을 보여 준다).
+  const order = (d: Doc) => (d.doc_type === "10-K" ? 0 : 1);
+  const reports = docs.filter((d) => (d.doc_type === "10-K" || d.doc_type === "10-Q") && d.status === "ready")
+    .sort((a, b) => order(a) - order(b) || (b.fiscal_year ?? 0) - (a.fiscal_year ?? 0)
+      || (b.period_end ?? "").localeCompare(a.period_end ?? ""));
   const doc = reports.find((d) => d.doc_id === docIds[companyId]) ?? reports[0];
   const docId = doc?.doc_id ?? null;
   const key = doc ? cacheKey(doc) : null;
@@ -75,7 +91,7 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
     return <section className="dashboard"><p className="hint">
       {docs.some((d) => d.status !== "ready" && d.status !== "failed")
         ? "A report is still being processed. The dashboard appears when it is ready."
-        : "No processed 10-K in this folder yet. Upload one on the left."}
+        : "No processed 10-K or 10-Q in this folder yet. Upload one on the left."}
     </p></section>;
   }
   const error = key ? errors[key] : undefined;
@@ -94,7 +110,8 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
   if (error) {
     // 숫자 검사를 통과하지 못한 문서: 숫자를 저장하지 않았다 (decision 034). 질문은 된다
     return <section className="dashboard"><div className="dash-head">{picker}</div>
-      <p className="warn">⚠ No dashboard for this report: {doc.warning ?? error}</p>
+      <p className="warn">⚠ No dashboard for this report: {error}</p>
+      {doc.warning && <p className="warn">⚠ {doc.warning}</p>}
       <p className="hint">You can still ask questions about it in the Ask tab.</p></section>;
   }
   if (!summary) return <section className="dashboard"><p className="hint">Loading the financial statements…</p></section>;
@@ -106,7 +123,7 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
     <section className="dashboard">
       <div className="dash-head">
         {picker}
-        <span className="hint">Fiscal {wf.prior_year} → {wf.year}. Numbers come from the statements, computed by code.</span>
+        <span className="hint">{periodText(summary)} Numbers come from the statements, computed by code.</span>
         {doc.warning && <p className="warn">⚠ {doc.warning}</p>}
       </div>
 
@@ -142,7 +159,7 @@ export function Dashboard({ companyId, docs, onShow, onWhy }: Props) {
             : `${bar.value > 0 ? "+" : ""}${money(bar.value)} to net income`}
           <span className="hint"> (statement: {Math.abs(bar.kind === "total" ? bar.value : bar.value).toLocaleString()} {unitName(wf.unit)})</span>
           {bar.question && <button type="button" onClick={() => onWhy(bar.question!)}>Why? Ask the reports ↗</button>}
-          {reports.filter((d) => d.doc_id !== docId).map((d) => (
+          {reports.filter((d) => d.doc_id !== docId && d.doc_type === doc.doc_type).map((d) => (
             // 같은 항목을 다른 해 보고서에서: 문서만 바꾸고 고른 항목은 그대로 둔다
             <button key={d.doc_id} type="button" onClick={() => selectDoc(d.doc_id)}>Compare with {docLabel(d)} →</button>
           ))}

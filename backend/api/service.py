@@ -129,14 +129,21 @@ def fact_source(fact: dict, deps: "Deps", locations_by_chunk: dict) -> dict:
 
 
 def report_summary(doc_id: str, deps: "Deps") -> dict:
-    from bridge import load_facts
+    from bridge import latest_quarter, load_facts
     from registry import doc_label, get_doc
 
     facts = load_facts(doc_id)
     if not facts:
         raise LookupError(f"no facts for {doc_id}: run backend/numbers/extract.py")
+    doc = get_doc(doc_id)
+    basis = period_basis(doc, facts)
+    if basis["kind"] == "quarter":
+        facts = latest_quarter(facts)
     year = max(f["period"] for f in facts)
-    cards, wf = kpis(facts, year), waterfall(facts, year)
+    name = basis_name(basis)
+    # "Why?" 질문의 기간: 'in the 3 months to Sep 2026' (10-K는 기본값 'in fiscal 2025')
+    in_period = "in the " + name(year).replace("M to", " months to") if basis["kind"] == "quarter" else None
+    cards, wf = kpis(facts, year), waterfall(facts, year, name, in_period)
 
     used = {f["chunk_id"] for c in cards for f in c["facts"]} | {b["fact"]["chunk_id"] for b in wf["bars"]}
     rows = deps.milvus.get(deps.collection, ids=sorted(used), output_fields=["locations"])
@@ -149,4 +156,32 @@ def report_summary(doc_id: str, deps: "Deps") -> dict:
         del c["facts"]
     for b in wf["bars"]:
         b["source"] = fact_source(b.pop("fact"), deps, locations_by_chunk)
-    return {"doc_id": doc_id, "label": doc_label(get_doc(doc_id)), "year": year, "kpis": cards, "waterfall": wf}
+    return {"doc_id": doc_id, "label": doc_label(doc), "year": year, "basis": basis, "kpis": cards, "waterfall": wf}
+
+
+MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def period_basis(doc: dict, facts: list[dict]) -> dict:
+    """대시보드가 어느 기간을 보여 주는지. 10-K: 회계연도 (감사받음). 10-Q: 최근 분기 vs 작년 같은 분기 (검토만)."""
+    if doc.get("doc_type") != "10-Q":
+        return {"kind": "fiscal_year", "audited": True}
+    from bridge import latest_quarter
+    rows = latest_quarter(facts)
+    months = (rows[0].get("months") or 12) if rows else 3
+    return {"kind": "quarter", "months": months, "period_end": doc.get("period_end"),
+            "fiscal_year": doc.get("fiscal_year"), "audited": False}
+
+
+def basis_name(basis: dict):
+    """회계연도 -> 화면 이름. 분기는 결산 월과 달력 연도: '3M to Sep 2026'.
+
+    숫자의 period는 회계연도다. 회계연도가 달력과 다른 회사(Lam: 2025년 9월 = FY2026)는
+    결산일의 달력 연도와 차이가 나서, 그 차이만큼 옮겨 적는다.
+    """
+    end = basis.get("period_end")
+    if basis["kind"] != "quarter" or not end:
+        return lambda y: f"FY{y}"
+    month = MONTHS[int(end[5:7]) - 1]
+    shift = int(end[:4]) - (basis.get("fiscal_year") or int(end[:4]))
+    return lambda y: f"{basis['months']}M to {month} {y + shift}"

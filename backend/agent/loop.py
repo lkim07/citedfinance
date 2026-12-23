@@ -65,9 +65,10 @@ Rules:
 - When you say a company or a metric is not available here, cite "registry" (the list of companies and
   metrics this system has).
 - When comparing companies, use compare_metrics. If it returns a period_warning, state it in the answer.
-- Metrics have a basis: trailing twelve months (TTM, ends on the latest 10-Q date) or a fiscal year. Say which,
-  with the end date. If the user names a fiscal year or the annual report, ask the tools for basis fiscal_year.
-  If a basis_note says TTM was not available for every company, mention it.
+- Metrics have a basis: trailing twelve months (TTM, ends on the latest 10-Q date), a fiscal year, or the latest
+  quarter (3 months from a 10-Q, unaudited). Say which, with the end date. If the user names a fiscal year or the
+  annual report, ask the tools for basis fiscal_year. If a basis_note explains why a basis was chosen, mention it.
+  If a company is unavailable with a hint, pass the hint on (what the user can upload).
 - Say which fiscal year each figure is for.
 - For "why" questions: explain_change gives HOW MUCH each line contributed; search_filing gives management's
   explanation. Use both when the question asks why.

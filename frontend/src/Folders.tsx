@@ -49,6 +49,10 @@ type Editing =
   | { kind: "doc-move"; id: string }
   | null;
 
+/** "company mismatch: cover page says 'Alphabet Inc.', but this folder is 'Google'" -> 'Alphabet Inc.' */
+const COVER_SAYS = /company mismatch: cover page says '(.*?)', but this folder is /;
+const coverName = (warning?: string | null) => (warning ? COVER_SAYS.exec(warning)?.[1] ?? null : null);
+
 export function Folders(props: Props) {
   const { companies, companyId, docs, collapsed, onToggle, onSelect, onChanged, onCreated, onDeleted, movingTo, isAdmin } = props;
   const [menu, setMenu] = useState<string | null>(null); // ⋯ 메뉴가 열린 폴더
@@ -304,6 +308,15 @@ export function Folders(props: Props) {
                   )}
                   {isWorking(d) && d.status !== "deleting" && <progress max={STEPS.length - 1} value={step} />}
                   {d.warning && <p className="warn">⚠ {d.warning}</p>}
+                  {coverName(d.warning) && current && !current.read_only && (
+                    // 폴더 이름(브랜드 'Google')과 표지 이름('Alphabet Inc.')이 다를 때: 한 번에 맞춘다 (decision 061).
+                    // 서버가 이름을 바꾸면서 이 폴더 문서들의 경고를 다시 판단해 지운다
+                    <button type="button" className="link" disabled={busy}
+                      onClick={() => run(async () => {
+                        await renameCompany(current.company_id, coverName(d.warning)!, current.ticker ?? "");
+                        onChanged(current.company_id);
+                      })}>Rename folder to '{coverName(d.warning)}'</button>
+                  )}
                   {movingTo[d.doc_id] && (
                     <p className="hint">Moving to {movingTo[d.doc_id]}… this copy is removed when processing there finishes.</p>
                   )}

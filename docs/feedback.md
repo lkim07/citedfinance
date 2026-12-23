@@ -33,6 +33,8 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 - **Cause (likely).** LRCX is a shared sample folder, which only the admin can change (same root cause
   as 1.1). DEF 14A uploads are supported. Waiting for the exact message.
 - **Plan.** Give every user their own copy of the samples at sign-up (extends decision 060).
+- **Status.** Done: every user gets private copies of the samples at sign-up and at server start;
+  "Restore samples" brings back deleted ones (decision 060, rewritten).
 
 ### 2.4 Amazon upload takes long
 - **Cause.** Embedding on the server CPU, measured at ~99% of processing time (1.3).
@@ -41,6 +43,14 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 ### 2.5 Requests
 - Tell users they can upload their own filings (home page with product intro and how-to).
 - Contact page with a company email address.
+
+### 2.6 "company mismatch: cover page says 'Alphabet Inc.', but this folder is 'Google'"
+- **Cause.** The folder name is compared with the legal name on the cover, so a brand name
+  ("Google") never matched. The warning was written once at upload and never re-evaluated, so renaming
+  the folder to "Alphabet" did not clear it. (It never blocked the upload; it only looked like an error.)
+- **Fix.** A small alias table (google → alphabet, facebook → meta platforms) before comparing; renaming
+  a folder re-checks the mismatch warning of its documents, dropping it when the names now match.
+- **Status.** Fixed.
 
 ---
 
@@ -56,7 +66,9 @@ the cause we found (with evidence), what we did, and its status. Design choices 
   would have to filter documents by owner, a wide change to access control.
 - **Decision.** A (decision 060). The copy reuses the parsed chunks and vectors, so it takes seconds,
   costs no LlamaParse credits and no upload quota.
-- **Status.** Planned.
+<!-- - **Status.** Planned. -->
+- **Status.** Done: every user gets private copies of the samples at sign-up and at server start;
+  "Restore samples" brings back deleted ones (decision 060, rewritten).
 
 ### 1.2 "The Ask tab has no question box" (Compare works)
 - **Cause.** The Ask form put the folder hint, the text box and the button in one flex row; the text box

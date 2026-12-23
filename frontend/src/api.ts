@@ -278,7 +278,13 @@ export type Bar = {
   source: Source;
 };
 
+/** 대시보드가 보여 주는 기간 (decision 062). 10-K: 회계연도, 10-Q: 최근 분기 vs 작년 같은 분기 */
+export type SummaryBasis =
+  | { kind: "fiscal_year"; audited: true }
+  | { kind: "quarter"; months: number; period_end: string | null; fiscal_year: number | null; audited: false };
+
 export type Summary = {
+  basis?: SummaryBasis;
   doc_id: string;
   label: string;
   year: number;

@@ -124,5 +124,5 @@ def test_compare_never_mixes_bases(ctx):
 
 def test_schema_offers_the_basis(ctx):
     schemas = {t["name"]: t["parameters"] for t in tool_schemas(ctx)}
-    assert schemas["compare_metrics"]["properties"]["basis"]["enum"] == ["auto", "ttm", "fiscal_year"]
+    assert schemas["compare_metrics"]["properties"]["basis"]["enum"] == ["auto", "ttm", "fiscal_year", "quarter"]
     assert "basis" in schemas["get_metrics"]["required"]

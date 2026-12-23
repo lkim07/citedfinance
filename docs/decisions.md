@@ -6,6 +6,55 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 062. 10-Q on the dashboard and a third comparison basis: the latest quarter (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 2.7): a folder with only an Alphabet 10-Q showed "No processed
+10-K", Ask failed with a 500, and a comparison said the company had no numbers. The dashboard, the
+net-income bridge and the comparison basis (decision 048: TTM, else fiscal year) all assumed a 10-K. A 10-Q
+also has the same year twice (3 months and 9 months year to date), and code that looks numbers up by
+(item, year) silently overwrote one with the other.
+
+**Decision.** For a 10-Q, use only its shortest columns: the latest quarter against the same quarter a year
+earlier (`bridge.latest_quarter`). The dashboard shows it as "3M to Sep 2026", with "10-Q, unaudited" in the
+period line; labels use the calendar year of the period end (Lam's September 2025 quarter is FY2026). The
+dashboard lists 10-Ks first, so when a 10-K is added to a folder that had only a 10-Q, it becomes the default
+view by itself. Comparisons pick TTM when every company has it, else fiscal year when every company has a
+10-K, else the latest quarter when every company has a 10-Q. Periods of different length are never mixed: a
+company without the chosen basis is listed as unavailable, with what to upload. The bridge planner skips
+folders without a 10-K and answers from search.
+
+**Alternatives.** Dashboard for 10-Ks only: simpler and audited numbers only, but a user who uploads the
+latest 10-Q sees nothing (the case that triggered this). Year-to-date columns: their length changes from
+filing to filing (3, 6, 9 months), so neither filings nor quarters line up, and a weak latest quarter hides
+inside a strong year to date.
+
+**Consequences.** 10-Q numbers are reviewed, not audited, so the dashboard says so. Quarterly cash flow is
+not available (10-Q cash flow statements are year to date only), so cash flow metrics are null on the
+quarter basis. Metric sources now carry `months`, so a 3-month input no longer shows as 12 months.
+
+---
+
+## 061. Company name check: a warning with a one-click fix, never a block (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 2.6): a "Google" folder warned that the cover says "Alphabet
+Inc.". The warning never blocked anything, but it looked like the cause of other failures (decision 062), and
+renaming the folder did not clear it.
+
+**Decision.** Keep the check, because it catches real mistakes (an Apple 10-K in the Valero folder would mix
+two companies' numbers in trends and comparisons). Brand names that differ from the legal name go through a
+small alias table first (google -> alphabet, facebook -> meta platforms). When the names still differ, the
+warning has a button "Rename folder to '<cover name>'"; renaming a folder re-checks its documents' warnings.
+Folder names stay required at creation.
+
+**Alternatives.** No check: wrong-folder uploads would go unnoticed. Name new folders from the first cover:
+needs an optional name at creation, a bigger change for little gain once the button exists. Filing uploads
+into folders by the cover alone is in the backlog.
+
+**Consequences.** A wrong warning costs one click. The alias table grows only with companies that actually
+caused confusion.
+
+---
+
 ## 060. Every user gets their own copy of the samples (Phase 11)
 
 **Context.** Beta feedback (docs/feedback.md 1.1, 2.3): users want to add and remove filings in the sample
@@ -228,7 +277,7 @@ call. Cost is a few KB of SQLite per answer. Saving failures never block the ans
 **Context.** Comparing companies by fiscal year leaves periods up to six months apart (Lam ends in June,
 Valero in December), and results can change a lot in that gap: Valero's net margin was 1.9% for FY2025
 and 8.4% for the twelve months to September 2026. The principle chosen in 10-1: compare on TTM when every
-company has it, otherwise by fiscal year with the end dates shown.
+company has it, otherwise by fiscal year with the end dates shown. (Extended by decision 062: the latest quarter is a third basis.)
 
 **Decision.**
 - Upload accepts 10-Q. The cover gives the quarter end date but not the fiscal quarter or year, so the

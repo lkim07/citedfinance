@@ -79,6 +79,8 @@ def bridge_source(question: str, registry: list[dict]) -> tuple[str, int] | None
     one_company(registry)  # 두 회사의 FY2025 10-K가 섞이면 같은 칸을 덮어쓴다
     # 브리지는 재무제표에서 나온다: 10-K만 본다 (프록시도 fiscal_year 2025라 섞이면 덮어쓴다)
     by_year = {d["fiscal_year"]: d["doc_id"] for d in registry if d.get("doc_type", "10-K") == "10-K"}
+    if not by_year:  # 10-Q만 있는 폴더: 분해하지 않고 보통 검색으로 답한다 (예전에는 max([])로 500)
+        return None
     years = [int(y) for y in YEAR.findall(question)]
     year = max(years) if years else max(by_year)
     if year in by_year:
