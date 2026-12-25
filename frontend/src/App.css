@@ -117,6 +117,10 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .badge.sample { background: #ddf4ff; color: #0969da; } /* 공유 샘플 (Phase 11-3) */
 .doc { padding: 6px; border: 1px solid #e3e1db; border-radius: 6px; margin-bottom: 6px; }
 .doc-head strong { overflow-wrap: anywhere; }
+/* 문서 이름 = PDF 열기 버튼 (피드백 3.2). 글자처럼 보이되 누를 수 있다는 걸 알 수 있게 */
+.doc-open { all: unset; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; color: #0969da; }
+.doc-open:hover { text-decoration: underline; }
+.doc-open:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; border-radius: 2px; }
 .doc.failed { border-color: #f1b5b2; }
 .doc-head { display: flex; justify-content: space-between; gap: 6px; }
 .doc-status { font-size: 12px; color: #6b6a65; }

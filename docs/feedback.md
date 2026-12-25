@@ -9,20 +9,20 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 ## Round 3 (2026-12-23)
 
 ### 3.1 "Let me upload .mht files: Amazon's IR site gives filings in this format"
-- **Cause.** Uploads accept PDF only. An .mht (MHTML) file is a saved web page: HTML plus images packed
-  into one file.
-- **Plan.** Unpack the HTML from the MHTML container (Python's email parser reads it) and send it to the
-  parser as HTML, or render it to PDF so page citations and highlights keep working. Decide after checking
-  which keeps citations usable.
-- **Status.** Planned, after the embedding speed work (Phase 11).
+- **Cause.** Uploads accepted PDF only. An .mht (MHTML) file is a saved web page: HTML plus images packed
+  into one file, in the same MIME format as email.
+- **Fix.** The upload converts .mht/.mhtml and .htm/.html to PDF on the server (WeasyPrint), then
+  everything else is unchanged: cover detection, parsing, page citations, highlights. The converter reads
+  only the parts inside the file (no network, no local files), runs in a separate process with a time
+  limit, and the original file's sha256 identifies the document (decision 064).
+- **Status.** Done.
 
 ### 3.2 "I can't tell which files are uploaded: the file list doesn't stand out"
-- **Cause.** Documents are small text rows under the folder; nothing invites a click.
-- **Plan.** Step 1: clicking a document card opens its PDF. Step 2 (later): redesign the list so cards
-  look clickable and are easier to scan (with the frontend redesign in the backlog).
-- **Status.** Planned, after the embedding speed work (Phase 11).
-
----
+- **Cause.** Documents were small text rows under the folder; nothing invited a click.
+- **Fix.** Step 1: a document's name is a link that opens its PDF in the viewer; picking a citation or a
+  chart bar afterwards shows that source again. Step 2 (later): redesign the list so documents are easier
+  to scan, with the frontend redesign in docs/backlog.md.
+- **Status.** Step 1 done; step 2 planned.
 
 ## Round 2 (2026-12-21)
 

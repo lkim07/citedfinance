@@ -6,6 +6,33 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 064. Filings saved as web pages are converted to PDF at upload (Phase 11)
+
+**Context.** Beta feedback (docs/feedback.md 3.1): Amazon's investor relations site gives filings as .mht
+(a saved web page). SEC EDGAR's own filings are HTML too. Uploads accepted PDF only, and everything after
+the upload (cover detection, LlamaParse, page citations like "p47", highlights in the viewer) relies on
+PDF pages.
+
+**Decision.** Convert .mht/.mhtml and .htm/.html to PDF during the upload with WeasyPrint
+(`backend/ingest/convert.py`), then treat the result as an uploaded PDF. MHTML is unpacked with Python's
+`email` parser. The renderer gets only the parts inside the file and `data:` URLs: any other address
+(http, `file://`, the instance metadata address) is refused, so an uploaded page cannot read server files
+or internal services (SSRF). Conversion runs in a separate process with a 240 s limit: a 240-page synthetic
+10-K took 12.5 s and peaked at 438 MB on the dev machine, and a separate process returns that memory to the
+OS when it exits instead of growing the app on the 2 GB server. The document's sha256 is the original
+file's, because the converted PDF embeds a creation time and would differ on every upload.
+
+**Alternatives.** Send the HTML to the parser directly: no pages, so page citations and highlights break.
+Headless Chromium: closer to a browser's rendering but hundreds of MB more in the image and more memory per
+conversion. Ask users to "print to PDF": one more manual step, which is what the feedback asked to remove.
+
+**Consequences.** The image gains Pango, HarfBuzz and Liberation fonts. Page breaks follow the converted
+PDF, not the browser's print layout, so page numbers can differ from a PDF printed elsewhere; citations stay
+consistent because they point at the stored PDF. Rendering needs the Pango libraries, so it is skipped in
+CI and on Windows without GTK; the unit tests for unpacking still run.
+
+---
+
 ## 063. Keep PyTorch for embeddings; show indexing progress instead (Phase 11)
 
 **Context.** Pipeline timing (docs/feedback.md 1.3) showed embedding is about 99% of processing time (Apple

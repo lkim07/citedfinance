@@ -36,7 +36,7 @@ This tool is built around three rules:
 - **"Why did profit change?"** A net-income bridge (waterfall) splits the change into its drivers. The
   largest drivers become targeted searches for the management's explanation (query decomposition), so
   the answer pairs each number with the reason the report gives.
-- **Company folders.** Upload a 10-K, 10-Q or proxy PDF; the cover page is read to detect the filing type
+- **Company folders.** Upload a 10-K, 10-Q or proxy as a PDF or a saved web page (.mht, .htm: converted to PDF); the cover page is read to detect the filing type
   and fiscal year; processing runs in the background with visible progress.
 - **Cross-company comparison agent.** Ask "Compare net margin of Lam Research and Valero": an agent picks
   tools (metrics, bridge, document search), streams its progress, and answers on one basis
@@ -173,9 +173,9 @@ is planned before these numbers are final ([backlog](docs/backlog.md)).
   HttpOnly / Secure / SameSite cookie, Origin checks on writes, login throttling. Every endpoint goes
   through one access check (other users' folders answer 404, tested request by request), and free-plan
   quotas are checked before any paid API call. Design: [`docs/design/auth.md`](docs/design/auth.md).
-- **63 recorded design decisions** with context, alternatives and consequences:
+- **64 recorded design decisions** with context, alternatives and consequences:
   [`docs/decisions.md`](docs/decisions.md).
-- **331 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
+- **338 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
 
 ## Tech stack
 

@@ -22,6 +22,13 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_HTTP_TIMEOUT=300
 WORKDIR /app
 
+# 웹 페이지로 받은 공시(.mht, .htm)를 PDF로 바꾸는 WeasyPrint의 시스템 라이브러리 (decision 064).
+# slim 이미지에는 글꼴이 하나도 없다: 없으면 글자가 비어서 렌더링된다. Liberation = Times/Arial과 글자 폭이 같은
+# 글꼴 (SEC 공시는 대부분 Times New Roman)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fonts-liberation \
+    && rm -rf /var/lib/apt/lists/*
+
 # 의존성: pyproject와 lock만 먼저 (가장 오래 걸리고 가장 덜 바뀌는 레이어)
 COPY backend/pyproject.toml backend/uv.lock backend/
 RUN --mount=type=cache,target=/root/.cache/uv \
