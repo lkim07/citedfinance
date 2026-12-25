@@ -286,6 +286,9 @@ export function Folders(props: Props) {
           <ul className="doc-list">
             {docs.map((d) => {
               const step = STEPS.indexOf(d.status as (typeof STEPS)[number]);
+              // 단계 안의 진행률 (decision 063): 인덱싱이 가장 오래 걸려서, 단계 이름만으로는 멈춘 것처럼 보였다
+              const part = d.progress_total ? Math.min(d.progress_done ?? 0, d.progress_total) / d.progress_total : 0;
+              const count = d.progress_total ? ` · ${d.progress_done ?? 0}/${d.progress_total} passages` : "";
               const mine = editing && "id" in editing && editing.id === d.doc_id ? editing.kind : null;
               return (
                 <li key={d.doc_id} className={`doc ${d.status}`}>
@@ -302,11 +305,11 @@ export function Folders(props: Props) {
                     <div className="doc-head">
                       <strong title={d.title ? `FY${d.fiscal_year} ${d.doc_type}` : undefined}>{docLabel(d)}</strong>
                       <span className="doc-status">
-                        {isWorking(d) ? `${STEP_TEXT[d.status]} ${step}/${STEPS.length - 1}` : STEP_TEXT[d.status]}
+                        {isWorking(d) ? `${STEP_TEXT[d.status]} ${step}/${STEPS.length - 1}${count}` : STEP_TEXT[d.status]}
                       </span>
                     </div>
                   )}
-                  {isWorking(d) && d.status !== "deleting" && <progress max={STEPS.length - 1} value={step} />}
+                  {isWorking(d) && d.status !== "deleting" && <progress max={STEPS.length - 1} value={step + part} />}
                   {d.warning && <p className="warn">⚠ {d.warning}</p>}
                   {coverName(d.warning) && current && !current.read_only && (
                     // 폴더 이름(브랜드 'Google')과 표지 이름('Alphabet Inc.')이 다를 때: 한 번에 맞춘다 (decision 061).

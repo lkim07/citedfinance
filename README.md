@@ -173,9 +173,9 @@ is planned before these numbers are final ([backlog](docs/backlog.md)).
   HttpOnly / Secure / SameSite cookie, Origin checks on writes, login throttling. Every endpoint goes
   through one access check (other users' folders answer 404, tested request by request), and free-plan
   quotas are checked before any paid API call. Design: [`docs/design/auth.md`](docs/design/auth.md).
-- **62 recorded design decisions** with context, alternatives and consequences:
+- **63 recorded design decisions** with context, alternatives and consequences:
   [`docs/decisions.md`](docs/decisions.md).
-- **327 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
+- **331 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
 
 ## Tech stack
 

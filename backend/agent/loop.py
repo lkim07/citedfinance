@@ -364,9 +364,9 @@ def main() -> None:
     sys.path[:0] = [str(root / "rag"), str(root / "ingest"), str(root / "numbers")]
     from openai import OpenAI
     from pymilvus import MilvusClient
-    from sentence_transformers import SentenceTransformer
+    from embedder import load_embedder
 
-    from answer import DB_PATH, EMBED_MODEL
+    from answer import DB_PATH
     from router import load_docs
 
     parser = argparse.ArgumentParser()
@@ -378,7 +378,7 @@ def main() -> None:
 
     milvus = MilvusClient(DB_PATH)
     milvus.load_collection(args.collection)
-    ctx = real_context(load_docs(), embedder=SentenceTransformer(EMBED_MODEL), milvus=milvus,
+    ctx = real_context(load_docs(), embedder=load_embedder(), milvus=milvus,
                        collection=args.collection, company_ids=args.company)
     out = run_agent(args.question, ctx, OpenAI(), os.environ["OPENAI_MODEL"], max_steps=args.max_steps)
 

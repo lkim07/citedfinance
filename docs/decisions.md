@@ -6,6 +6,39 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 063. Keep PyTorch for embeddings; show indexing progress instead (Phase 11)
+
+**Context.** Pipeline timing (docs/feedback.md 1.3) showed embedding is about 99% of processing time (Apple
+10-K: indexing 148 s of ~150 s). The plan was ONNX Runtime with int8 weights, accepted only if retrieval
+quality held (quote recall 0.90, page recall 0.94).
+
+**Measurement.** `backend/scripts/bench_embed.py` embeds 200 real chunks (Valero 10-K) with each backend and
+compares speed, cosine similarity to the PyTorch vectors, and overlap of the top 10 search results. Two fixes
+were needed before the comparison was fair: batching by length like sentence-transformers (unsorted batches
+padded short chunks to 512 tokens), and turning off ONNX Runtime's memory arena on the 2 GB server.
+
+| platform | torch | onnx (float32) | onnx-int8 | int8 vs torch |
+|---|---|---|---|---|
+| laptop, Windows ARM64 | 12.7 chunks/s | 6.8 | 5.6 | cos 0.980, top-10 overlap 0.93 |
+| server, Linux ARM64 (t4g.small) | 2.9 | 1.4 (20 chunks) | not run | |
+
+**Decision.** Keep PyTorch. ONNX was about half as fast on both platforms, and int8 was slower still and
+changed 7% of the top 10 results (first version, one scale per tensor: 20%). Embedding stays slow, so the
+upload list shows progress inside the indexing step ("Indexing for search 3/5 · 120/505 passages"):
+chunks are embedded in slices of 64 (sorted by length first, so slicing adds no padding) and each slice
+updates `progress_done` / `progress_total` on the document, which the page already polls.
+
+**Alternatives.** Adopt ONNX anyway for a smaller image: slower uploads for no quality gain. A bigger
+server: more cost for a closed beta. A smaller embedding model: needs a full re-index and a new eval run;
+revisit if uploads become common.
+
+**Consequences.** `backend/ingest/embedder.py` is the one place that loads the model (`EMBED_BACKEND`), and
+the benchmark stays, so the measurement can be repeated when the model or the server changes (ONNX
+packages are installed only for that run: `uv run --with onnxruntime --with onnx`). Lesson: the common
+claim "ONNX + int8 is faster" did not hold for this model on ARM; it had to be measured where it runs.
+
+---
+
 ## 062. 10-Q-only folders: the dashboard explains, comparisons use the latest quarter (Phase 11)
 
 **Context.** Beta feedback (docs/feedback.md 2.7): a folder with only an Alphabet 10-Q showed "No processed

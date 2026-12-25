@@ -72,3 +72,20 @@ sentences, so questions are mostly single-hop and not comparable to the AMAT set
 - Company-scoped registry (decision 036): AMAT unchanged at page 0.94 / quote 0.90.
 
 
+
+## Phase 11: embedding backends (2026-12-25, decision 063)
+
+`backend/scripts/bench_embed.py --limit 200` on Valero 10-K chunks. cos and top-10 overlap are against
+the torch vectors.
+
+| platform | backend | chunks/s | cos mean | cos min | top-10 overlap |
+|---|---|---|---|---|---|
+| laptop, Windows ARM64 | torch | 12.7 | 1.0000 | 1.0000 | 1.00 |
+| laptop, Windows ARM64 | onnx | 6.8 | 1.0000 | 1.0000 | 1.00 |
+| laptop, Windows ARM64 | onnx-int8 (per-channel, MatMul only) | 5.6 | 0.9800 | 0.9679 | 0.93 |
+| laptop, Windows ARM64 | onnx-int8 (per-tensor, first try) | 1.9* | 0.9774 | 0.9590 | 0.80 |
+| server, t4g.small | torch | 2.9 | 1.0000 | 1.0000 | 1.00 |
+| server, t4g.small | onnx (20 chunks) | 1.4 | 1.0000 | 1.0000 | 1.00 |
+
+\* before batching by length; not comparable in speed. Laptop speed varies between runs (torch 6.6 to
+12.7 chunks/s), so compare backends within one run.

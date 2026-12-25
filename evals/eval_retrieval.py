@@ -23,7 +23,6 @@ from pathlib import Path
 import sys
 
 from pymilvus import MilvusClient
-from sentence_transformers import SentenceTransformer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "rag"))
 from router import load_docs  # noqa: E402
@@ -31,8 +30,10 @@ from classify import route_question  # noqa: E402
 from decompose import merge_seats, plan  # noqa: E402
 from textnorm import norm  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend" / "ingest"))
+from embedder import backend_name, load_embedder  # noqa: E402
+
 DB_PATH = "data/milvus.db"
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
 BGE_PREFIX = "Represent this sentence for searching relevant passages: "
 GOLDEN = Path("evals/golden.jsonl")
 
@@ -64,7 +65,7 @@ def evaluate(args) -> None:
     golden = [json.loads(line) for line in golden_path(args.company).read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     questions = [q for q in golden if q["type"] != "unanswerable"]
 
-    model = SentenceTransformer(MODEL_NAME)
+    model = load_embedder()  # EMBED_BACKEND: 인덱싱한 백엔드와 같아야 한다
     client = MilvusClient(DB_PATH)
     if not client.has_collection(args.collection):
         raise SystemExit(f"collection '{args.collection}' not found. available: {client.list_collections()}")
@@ -221,7 +222,7 @@ def append_result(args, mean_page: float, mean_quote: float, n: int) -> None:
         )
     row = (
         f"| {datetime.date.today()} | {args.collection} | {args.k} | {args.prefix} | {args.body_only} "
-        f"| {mean_page:.2f} | {mean_quote:.2f} | {n} | {args.note}{' [docs: ' + ', '.join(args.doc) + ']' if args.doc else ' [route: ' + args.route + ']'}"
+        f"| {mean_page:.2f} | {mean_quote:.2f} | {n} | {args.note}{' [docs: ' + ', '.join(args.doc) + ']' if args.doc else ' [route: ' + args.route + ']'}{' [embed: ' + backend_name() + ']' if backend_name() != 'torch' else ''}"
         f"{f' [decompose cov {args.coverage} dk {args.driver_k} keep {args.keep_original}' + (' no-stmt' if args.no_statement_seat else '') + ']' if args.decompose else ''} |\n"
     )
     with open(RESULTS, "a", encoding="utf-8") as f:

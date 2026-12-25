@@ -12,14 +12,11 @@ import json
 from pathlib import Path
 
 from pymilvus import DataType, MilvusClient
-from sentence_transformers import SentenceTransformer
-
 from paths import MILVUS_URI
 from registry import get_doc
+from embedder import DIM, MODEL_NAME, load_embedder  # noqa: F401  (MODEL_NAME: 예전 import 호환)
 
 DB_PATH = MILVUS_URI  # 파일 경로 = Milvus Lite, 서버 주소 = Milvus/Zilliz (paths.py)
-MODEL_NAME = "BAAI/bge-small-en-v1.5"
-DIM = 384  # 이 모델의 벡터 차원
 
 
 def load_chunks(path: Path) -> list[dict]:
@@ -75,7 +72,7 @@ def main(collection: str, chunk_files: list[Path]) -> None:
         chunks += part
 
     # 임베딩은 embed_text(맥락 머리글 포함)로 만든다. 저장하는 text는 원문이다
-    model = SentenceTransformer(MODEL_NAME)
+    model = load_embedder()  # EMBED_BACKEND (embedder.py)
     vectors = model.encode(
         [c["embed_text"] for c in chunks],
         batch_size=32,
@@ -129,7 +126,29 @@ def build_rows(chunks: list[dict], vectors) -> list[dict]:
     ]
 
 
-def replace_document(client: MilvusClient, collection: str, doc_id: str, chunks: list[dict], model) -> int:
+PROGRESS_EVERY = 64  # 청크 이만큼마다 진행률을 알린다 (임베딩 묶음 32개의 두 배)
+
+
+def encode_with_progress(model, texts: list[str], on_progress=None, every: int = PROGRESS_EVERY):
+    """encode를 조각내서 진행률을 알린다. 결과는 한 번에 encode한 것과 같은 순서.
+
+    전체를 먼저 길이순으로 정렬한 뒤 조각낸다: 조각마다 따로 정렬하면 긴 청크와 짧은 청크가 한 묶음에
+    섞여 패딩이 늘어난다 (decision 063의 측정에서 이 차이가 속도를 크게 바꿨다).
+    """
+    order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))
+    vectors = [None] * len(texts)  # 벡터 한 줄씩: 모델이 무엇을 돌려주든 (배열, 리스트) 원래 자리에 넣는다
+    for start in range(0, len(order), every):
+        idx = order[start:start + every]
+        part = model.encode([texts[i] for i in idx], batch_size=32, normalize_embeddings=True)
+        for i, vector in zip(idx, part):
+            vectors[i] = vector
+        if on_progress:
+            on_progress(min(start + every, len(texts)), len(texts))
+    return vectors
+
+
+def replace_document(client: MilvusClient, collection: str, doc_id: str, chunks: list[dict], model,
+                     on_progress=None) -> int:
     """업로드 파이프라인용: 이 문서의 청크를 지우고 다시 넣는다.
 
     Milvus는 같은 chunk_id를 insert해도 오류 없이 중복으로 넣는다. 그래서 다시 처리할 때는 먼저 지운다.
@@ -138,7 +157,7 @@ def replace_document(client: MilvusClient, collection: str, doc_id: str, chunks:
     if any(c["doc_id"] != doc_id for c in chunks):
         raise ValueError("chunks from another document")
     ensure_collection(client, collection)
-    vectors = model.encode([c["embed_text"] for c in chunks], batch_size=32, normalize_embeddings=True)
+    vectors = encode_with_progress(model, [c["embed_text"] for c in chunks], on_progress)
     client.delete(collection, filter=f'doc_id == "{doc_id}"')
     client.insert(collection, build_rows(chunks, vectors))
     return len(chunks)

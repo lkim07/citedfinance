@@ -338,6 +338,8 @@ export type Doc = {
   status: Status;
   error: string | null;
   warning: string | null;
+  progress_done?: number | null; // 지금 단계 안에서 한 양 (인덱싱: 임베딩한 청크 수)
+  progress_total?: number | null;
   title: string | null; // 사용자가 붙인 이름 (없으면 FY2025 10-K)
   replaces: string | null; // 옮기는 중: 이 문서가 ready가 되면 지워질 옛 문서
   file: string; // uploads/...면 사용자가 올린 파일 (지울 수 있다)
