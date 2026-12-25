@@ -26,7 +26,12 @@ type Props = {
   onDeleted: (companyId: string) => void;
   movingTo: Record<string, string>; // 옛 doc_id -> 옮겨 가는 폴더 이름
   isAdmin: boolean; // 관리자: '샘플로 공유' 메뉴가 보인다
+  onOpen: (doc: Doc) => void; // 문서 이름을 누르면 오른쪽에 PDF를 연다 (피드백 3.2)
 };
+
+// PDF와, 웹 페이지로 저장한 공시 (피드백 3.1: 아마존 IR은 .mht로 준다). 서버가 PDF로 바꾼다 (decision 064)
+const UPLOADABLE = /\.(pdf|mht|mhtml|htm|html)$/i;
+const ACCEPT = "application/pdf,.pdf,.mht,.mhtml,.htm,.html";
 
 const STEP_TEXT: Record<string, string> = {
   uploaded: "Waiting", parsing: "Reading the PDF", chunking: "Splitting into passages",
@@ -54,7 +59,8 @@ const COVER_SAYS = /company mismatch: cover page says '(.*?)', but this folder i
 const coverName = (warning?: string | null) => (warning ? COVER_SAYS.exec(warning)?.[1] ?? null : null);
 
 export function Folders(props: Props) {
-  const { companies, companyId, docs, collapsed, onToggle, onSelect, onChanged, onCreated, onDeleted, movingTo, isAdmin } = props;
+  const { companies, companyId, docs, collapsed, onToggle, onSelect, onChanged, onCreated, onDeleted, movingTo, isAdmin,
+    onOpen } = props;
   const [menu, setMenu] = useState<string | null>(null); // ⋯ 메뉴가 열린 폴더
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -147,9 +153,9 @@ export function Folders(props: Props) {
     onDrop: (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
-      const file = [...e.dataTransfer.files].find((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
+      const file = [...e.dataTransfer.files].find((f) => f.type === "application/pdf" || UPLOADABLE.test(f.name));
       if (!file) {
-        setError("Drop a PDF file.");
+        setError("Drop a PDF, or a filing saved as a web page (.mht, .htm).");
         return;
       }
       upload(file);
@@ -158,7 +164,7 @@ export function Folders(props: Props) {
 
   return (
     <aside className={`folders${dragOver ? " drag-over" : ""}`} {...dropProps}>
-      {dragOver && <div className="drop-hint">Drop the PDF to upload it to {current?.name}</div>}
+      {dragOver && <div className="drop-hint">Drop the filing to upload it to {current?.name}</div>}
       <div className="folders-head">
         <h2>Folders</h2>
         <button type="button" className="icon" title="Hide folders" aria-label="Hide folders" onClick={onToggle}>«</button>
@@ -280,7 +286,7 @@ export function Folders(props: Props) {
       {current && (
         <>
           <h2>Documents</h2>
-          {docs.length === 0 && <p className="hint">No documents yet. Upload a 10-K, 10-Q or proxy (DEF 14A) PDF.</p>}
+          {docs.length === 0 && <p className="hint">No documents yet. Upload a 10-K, 10-Q or proxy (DEF 14A): PDF, or a web page saved as .mht or .htm.</p>}
           {current.deleting ? <p className="warn">Deleting this folder…</p> : null}
           {readOnly && <p className="hint">Shared sample: you can ask questions about it. Create your own folder to upload.</p>}
           <ul className="doc-list">
@@ -303,7 +309,12 @@ export function Folders(props: Props) {
                     </form>
                   ) : (
                     <div className="doc-head">
-                      <strong title={d.title ? `FY${d.fiscal_year} ${d.doc_type}` : undefined}>{docLabel(d)}</strong>
+                      {d.status === "deleting" ? <strong>{docLabel(d)}</strong> : (
+                        <button type="button" className="doc-open" onClick={() => onOpen(d)}
+                                title={`Open the PDF${d.title ? ` (FY${d.fiscal_year} ${d.doc_type})` : ""}`}>
+                          {docLabel(d)}
+                        </button>
+                      )}
                       <span className="doc-status">
                         {isWorking(d) ? `${STEP_TEXT[d.status]} ${step}/${STEPS.length - 1}${count}` : STEP_TEXT[d.status]}
                       </span>
@@ -417,9 +428,9 @@ export function Folders(props: Props) {
           </ul>
 
           {!readOnly && <label className={`upload${busy ? " disabled" : ""}`}>
-            + Upload a 10-K, 10-Q or proxy PDF
-            <span className="small-hint">or drag it here</span>
-            <input type="file" accept="application/pdf" disabled={busy} hidden
+            + Upload a 10-K, 10-Q or proxy
+            <span className="small-hint">PDF, .mht or .htm · or drag it here</span>
+            <input type="file" accept={ACCEPT} disabled={busy} hidden
                    onChange={(e) => {
                      const file = e.target.files?.[0];
                      e.target.value = ""; // 같은 파일을 다시 골라도 onChange가 오게

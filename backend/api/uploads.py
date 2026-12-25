@@ -33,6 +33,7 @@ import storage
 import store
 from access import company_for, describe, document_for, listed, readable_company_ids
 from auth_api import check_quota, count_usage, current_user
+from convert import is_web
 from detect import cover_text, detect_cover, fiscal_year_of, same_company
 
 from paths import DATA  # noqa: E402 - 경로는 한 곳에서 (Phase 11-2)
@@ -214,6 +215,35 @@ def save_upload(file: UploadFile) -> tuple[Path, str]:
     return Path(out.name), digest.hexdigest()
 
 
+CONVERT_SECONDS = 240  # 웹 파일 -> PDF 변환 시간 제한. 10-K 크기(240쪽)가 노트북에서 13초, 서버(2 vCPU)는 그 몇 배
+
+
+def web_to_pdf(path: Path, filename: str) -> None:
+    """웹으로 받은 공시(.mht, .htm)를 같은 자리의 PDF로 바꾼다 (피드백 3.1, decision 064).
+
+    별도 프로세스에서 돌린다: 변환이 쓴 메모리(10-K 하나에 수백 MB)가 끝나면 운영체제로 돌아간다. 같은 프로세스에서
+    하면 파이썬이 그 메모리를 잡고 있어서 2GB 서버에서 앱 전체가 커진다. 시간 제한으로 멈출 수도 있다.
+    sha256은 원래 파일의 것을 쓴다: 변환한 PDF에는 만든 시각이 들어가서, 같은 파일을 다시 올려도 달라진다.
+    """
+    import subprocess
+    import sys
+
+    out = path.with_suffix(".converted.pdf")
+    script = Path(__file__).resolve().parents[1] / "ingest" / "convert.py"
+    try:
+        done = subprocess.run([sys.executable, str(script), str(path), str(out), filename],
+                              capture_output=True, text=True, timeout=CONVERT_SECONDS)
+    except subprocess.TimeoutExpired as e:
+        out.unlink(missing_ok=True)
+        raise HTTPException(400, f"converting the web page took longer than {CONVERT_SECONDS} s") from e
+    if done.returncode != 0:
+        out.unlink(missing_ok=True)
+        last = (done.stderr.strip().splitlines() or ["unknown error"])[-1]
+        print(f"[convert] {filename}: {done.stderr[-2000:]}", flush=True)  # 서버 로그에는 전체를
+        raise HTTPException(400, f"could not convert the web page to PDF: {last.removeprefix('ConvertError: ')}")
+    out.replace(path)
+
+
 def read_cover(path: Path) -> dict:
     import pymupdf
 
@@ -244,6 +274,8 @@ def upload_document(company_id: str, file: UploadFile = File(...),
 
     tmp, sha = save_upload(file)
     try:
+        if is_web(file.filename or ""):
+            web_to_pdf(tmp, file.filename)  # 이 뒤로는 PDF와 똑같다: 표지 읽기, 파싱, 인용, 하이라이트
         cover = read_cover(tmp)
         if fiscal_year:
             cover["fiscal_year"] = fiscal_year

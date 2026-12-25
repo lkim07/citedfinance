@@ -19,6 +19,7 @@ dependencies = [
     "sentence-transformers>=6.2.0",
     "torch>=2.15",  # 직접 적어야 [tool.uv.sources]의 CPU 주소 규칙이 적용된다
     "uvicorn>=0.54.0",
+    "weasyprint>=70.0",
 ]
 
 [project.scripts]

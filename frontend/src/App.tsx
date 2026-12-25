@@ -103,6 +103,8 @@ export default function App({ user, onSignOut, onUserChange }: {
   const [docsByCompany, setDocsByCompany] = useState<Record<string, Doc[]>>({});
   const [asks, setAsks] = useState<Record<string, AskState>>({}); // 폴더마다 질문과 답변
   const [dashSources, setDashSources] = useState<Record<string, Source | null>>({}); // 폴더마다 고른 막대
+  // 문서 카드를 눌러 연 PDF (피드백 3.2). 인용이나 막대를 새로 고르면 그쪽이 다시 보인다
+  const [opened, setOpened] = useState<Source | null>(null);
   const [offline, setOffline] = useState(false); // 서버에 닿지 않는다: 스스로 다시 시도하고, 붙으면 사라진다
   const [sideW, setSideW] = useState(() => {
     const v = Number(saved(SIDE_KEY));
@@ -366,7 +368,9 @@ export default function App({ user, onSignOut, onUserChange }: {
   const askSource = current.answer && current.selected ? (current.answer.sources[current.selected] ?? null) : null;
   const dashSource = (companyId && dashSources[companyId]) || null;
   const compareSource = compare.answer && compare.selected ? (compare.answer.sources[compare.selected] ?? null) : null;
-  const source = tab === "ask" ? askSource : tab === "compare" ? compareSource : dashSource;
+  const tabSource = tab === "ask" ? askSource : tab === "compare" ? compareSource : dashSource;
+  const source = opened ?? tabSource;
+  useEffect(() => setOpened(null), [tabSource, tab, companyId]); // 새로 고른 근거가 이긴다
   const docs = (companyId && docsByCompany[companyId]) || [];
   const companyName = companies.find((c) => c.company_id === companyId)?.name ?? "";
 
@@ -409,7 +413,9 @@ export default function App({ user, onSignOut, onUserChange }: {
                onSelect={selectCompany}
                onChanged={(cid) => { refreshDocs(cid).catch(() => {}); refreshCompanies().catch(() => {}); refreshMe(); }}
                onCreated={(c) => { setCompanies((prev) => [...prev, c]); selectCompany(c.company_id); }}
-               onDeleted={() => { refreshCompanies().catch(() => {}); }} movingTo={movingTo} isAdmin={user.is_admin} />
+               onDeleted={() => { refreshCompanies().catch(() => {}); }} movingTo={movingTo} isAdmin={user.is_admin}
+               onOpen={(d) => setOpened({ kind: "document", doc_id: d.doc_id, label: docLabel(d), page: 1,
+                                          heading: "", highlights: [] })} />
       {sideW > 0 && <div
         className="divider side"
         role="separator"
