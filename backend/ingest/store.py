@@ -85,7 +85,9 @@ MIGRATIONS = [("documents", "warning", "TEXT"), ("documents", "title", "TEXT"),
               ("companies", "owner_id", "INTEGER"), ("answers", "user_id", "INTEGER"),
               ("feedback", "user_id", "INTEGER"),
               # 사용자마다 받은 샘플 복사본 (decision 060): 원본 폴더 / 원본 문서 id
-              ("companies", "sample_of", "TEXT"), ("documents", "sample_of", "TEXT")]
+              ("companies", "sample_of", "TEXT"), ("documents", "sample_of", "TEXT"),
+              # 단계 안의 진행률 (decision 063): 인덱싱 중 '청크 120/505'. 단계가 바뀌면 지운다
+              ("documents", "progress_done", "INTEGER"), ("documents", "progress_total", "INTEGER")]
 
 UNFINISHED = ("uploaded", "parsing", "chunking", "indexing", "extracting", "deleting")  # 재시작하면 마저 한다
 FEEDBACK_KINDS = ("metadata", "answer", "number", "other")
@@ -93,7 +95,7 @@ FEEDBACK_KINDS = ("metadata", "answer", "number", "other")
 # 예전 sources.json과 같은 모양의 dict를 돌려준다. 그래서 registry.py를 쓰던 코드는 그대로 동작한다.
 DOC_COLUMNS = """d.doc_id, d.company_id, c.name AS company, c.ticker, d.doc_type, d.fiscal_year, d.period_end,
     d.file, d.sha256, d.exhibit_start_page, d.source_url, d.filing_url, d.status, d.error, d.warning, d.title, d.replaces,
-    d.sample_of, d.updated_at"""
+    d.sample_of, d.progress_done, d.progress_total, d.updated_at"""
 
 
 def now() -> str:
@@ -236,9 +238,17 @@ def advance(conn: sqlite3.Connection, doc_id: str, status: str, error: str | Non
     """
     check_status(status)
     with conn:
-        cur = conn.execute("UPDATE documents SET status = ?, error = ?, warning = ?, updated_at = ?"
+        cur = conn.execute("UPDATE documents SET status = ?, error = ?, warning = ?, updated_at = ?,"
+                           " progress_done = NULL, progress_total = NULL"  # 새 단계: 지난 단계의 진행률은 맞지 않는다
                            " WHERE doc_id = ? AND status != 'deleting'", (status, error, warning, now(), doc_id))
     return cur.rowcount == 1
+
+
+def set_progress(conn: sqlite3.Connection, doc_id: str, done: int, total: int) -> None:
+    """지금 단계 안에서 얼마나 했나 (인덱싱: 임베딩한 청크 수). 화면이 폴링으로 읽는다."""
+    with conn:
+        conn.execute("UPDATE documents SET progress_done = ?, progress_total = ? WHERE doc_id = ?"
+                     " AND status != 'deleting'", (done, total, doc_id))
 
 
 def set_replaces(conn: sqlite3.Connection, doc_id: str, old_doc_id: str | None) -> None:

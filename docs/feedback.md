@@ -6,6 +6,24 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 
 ---
 
+## Round 3 (2026-12-23)
+
+### 3.1 "Let me upload .mht files: Amazon's IR site gives filings in this format"
+- **Cause.** Uploads accept PDF only. An .mht (MHTML) file is a saved web page: HTML plus images packed
+  into one file.
+- **Plan.** Unpack the HTML from the MHTML container (Python's email parser reads it) and send it to the
+  parser as HTML, or render it to PDF so page citations and highlights keep working. Decide after checking
+  which keeps citations usable.
+- **Status.** Planned, after the embedding speed work (Phase 11).
+
+### 3.2 "I can't tell which files are uploaded: the file list doesn't stand out"
+- **Cause.** Documents are small text rows under the folder; nothing invites a click.
+- **Plan.** Step 1: clicking a document card opens its PDF. Step 2 (later): redesign the list so cards
+  look clickable and are easier to scan (with the frontend redesign in the backlog).
+- **Status.** Planned, after the embedding speed work (Phase 11).
+
+---
+
 ## Round 2 (2026-12-21)
 
 **Source.** Same user, after a week of use.

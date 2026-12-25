@@ -17,7 +17,6 @@ from typing import Literal
 from openai import OpenAI
 from pydantic import BaseModel, Field
 from pymilvus import MilvusClient
-from sentence_transformers import SentenceTransformer
 
 from decompose import merge_seats, plan
 from grounding import computed_source, ungrounded_numbers
@@ -26,6 +25,7 @@ from filters import build_filter
 from router import load_docs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
+from embedder import load_embedder  # noqa: E402
 from paths import MILVUS_URI as DB_PATH  # noqa: E402 - index.py와 같은 파일 (Phase 11-2)
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
 # 답 하나의 출력 토큰 상한: 지시를 무시하고 긴 글을 쓰게 하는 질문의 비용을 막는다. 추론 모델은 생각하는 토큰도
@@ -222,7 +222,7 @@ def main() -> None:
     parser.add_argument("--company", default="amat", help="company folder: only its documents are searched")
     args = parser.parse_args()
 
-    embedder = SentenceTransformer(EMBED_MODEL)
+    embedder = load_embedder()  # EMBED_BACKEND (ingest/embedder.py)
     milvus = MilvusClient(DB_PATH)
     milvus.load_collection(args.collection)
     llm = OpenAI()  # OPENAI_API_KEY 환경 변수를 읽는다

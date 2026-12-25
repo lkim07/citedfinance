@@ -219,7 +219,14 @@ def real_steps(embedder, milvus, collection: str, parser: str = "llamaparse", ll
     def indexing(doc: dict) -> None:
         from registry import chunks_path
         chunks = extract.load_chunks(chunks_path(doc, parser))
-        replace_document(milvus, collection, doc["doc_id"], chunks, embedder)
+        conn = store.connect()  # 이 스레드의 연결: 진행률만 쓴다
+        try:
+            def progress(done: int, total: int) -> None:
+                store.set_progress(conn, doc["doc_id"], done, total)
+            progress(0, len(chunks))
+            replace_document(milvus, collection, doc["doc_id"], chunks, embedder, on_progress=progress)
+        finally:
+            conn.close()
 
     def extracting(doc: dict) -> None:
         if doc["doc_type"] not in ("10-K", "10-Q"):
