@@ -86,6 +86,11 @@ docs/decisions.md when it is decided, and delete it here when it is done.
   package with absolute imports would fix it; it touches every file, so do it in a quiet moment,
   not mid-phase.
 
+## Filings that exist only as HTML (reopen if needed)
+- Decision 064 withdrew .mht/.htm uploads. If users bring companies with no PDF filing, convert SEC HTML
+  with WeasyPrint at a Letter-scaled page (10.2in x 13.2in, page numbers close to the official PDF), in a
+  separate process capped at 1000 MB and under Cloudflare's 100 s, or in the background worker.
+
 ## Upload without choosing a folder (Phase 12 candidate)
 - Drop a PDF anywhere: read the cover, put it in the folder of the same company, or offer a new folder named
   after the cover. Decision 061 keeps folder names required for now and fixes wrong warnings with a button.

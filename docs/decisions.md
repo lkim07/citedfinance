@@ -6,30 +6,37 @@ Only choices with real alternatives are recorded here.
 
 ---
 
-## 064. Filings saved as web pages are converted to PDF at upload (Phase 11)
+## 064. Filings as web pages: tried, measured, withdrawn; uploads stay PDF only (Phase 11)
 
-**Context.** Beta feedback (docs/feedback.md 3.1): Amazon's investor relations site gives filings as .mht
-(a saved web page). SEC EDGAR's own filings are HTML too. Uploads accepted PDF only, and everything after
-the upload (cover detection, LlamaParse, page citations like "p47", highlights in the viewer) relies on
-PDF pages.
+**Context.** Beta feedback (docs/feedback.md 3.1): a tester had an Amazon filing as .mht (a web page saved
+from the browser) and asked to upload it. SEC EDGAR's own filings are HTML too. Everything after the upload
+(cover detection, LlamaParse, page citations like "p37", highlights in the viewer) relies on PDF pages.
 
-**Decision.** Convert .mht/.mhtml and .htm/.html to PDF during the upload with WeasyPrint
-(`backend/ingest/convert.py`), then treat the result as an uploaded PDF. MHTML is unpacked with Python's
-`email` parser. The renderer gets only the parts inside the file and `data:` URLs: any other address
-(http, `file://`, the instance metadata address) is refused, so an uploaded page cannot read server files
-or internal services (SSRF). Conversion runs in a separate process with a 240 s limit: a 240-page synthetic
-10-K took 12.5 s and peaked at 438 MB on the dev machine, and a separate process returns that memory to the
-OS when it exits instead of growing the app on the 2 GB server. The document's sha256 is the original
-file's, because the converted PDF embeds a creation time and would differ on every upload.
+**What we tried.** Convert .mht/.htm to PDF at upload with WeasyPrint, in a separate process, reading only
+the parts inside the file (no network, no local files: SSRF), then treat the result as an uploaded PDF.
+Shipped in PR #15 and measured on real files:
 
-**Alternatives.** Send the HTML to the parser directly: no pages, so page citations and highlights break.
-Headless Chromium: closer to a browser's rendering but hundreds of MB more in the image and more memory per
-conversion. Ask users to "print to PDF": one more manual step, which is what the feedback asked to remove.
+| file | time (dev machine) | peak memory | result |
+|---|---|---|---|
+| synthetic 240-page 10-K (.mht) | 12.5 s | 438 MB | converted |
+| Amazon 10-K from SEC, `amzn-20251231.htm` (1.9 MB) | 16 s | 517 MB | cover detected; 143 pages at A4, 82 at a Letter-scaled page (official PDF: 86) |
+| Amazon "10-K" HTML from the IR site (XBRL data report, 2,104 tables) | 46 s | 1.2 GB | no cover page (a table export, like the .xls) |
 
-**Consequences.** The image gains Pango, HarfBuzz and Liberation fonts. Page breaks follow the converted
-PDF, not the browser's print layout, so page numbers can differ from a PDF printed elsewhere; citations stay
-consistent because they point at the stored PDF. Rendering needs the Pango libraries, so it is skipped in
-CI and on Windows without GTK; the unit tests for unpacking still run.
+**Decision.** Withdraw it; uploads stay PDF only. The rule we set: keep a format only if it is better than
+the PDF for this app and does not strain the server. It is not better: the PDF already has the original
+pages (exact citations), needs no conversion and is fast. And it does strain the server: the same extension
+covers files that need 1.2 GB, the server has 2 GB shared with the app (2-3x slower than the dev machine),
+and Cloudflare ends requests at 100 s, so it would always need memory and time caps (1000 MB stopped the
+XBRL report at 17 s and let the SEC filing through). The Amazon filing the tester had is also on the IR site
+as a PDF. The table exports (.xls, the XBRL HTML report) are not supported either: no text or pages to cite.
+
+**Alternatives.** Keep it with the caps above: works for SEC filings, at the cost of a dependency, system
+libraries in the image and a failure mode users must understand. Convert in the background worker: fixes
+the time limit, not the memory. Reopen if users bring companies whose filings exist only as HTML; the
+measurements and the Letter-scaled page size above are the starting point (backlog).
+
+**Consequences.** The image stays without Pango and fonts; `weasyprint` is removed. Document names still
+open their PDF (3.2) and indexing still shows progress (decision 063).
 
 ---
 
