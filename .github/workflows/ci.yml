@@ -28,3 +28,37 @@ jobs:
 
       - name: Unit tests
         run: pytest -q tests
+  # 11-5a: 서버와 같은 arm64에서 Docker 이미지를 만들고, 빈 데이터 폴더로 켜지는지 본다.
+  # 이미지가 깨지면(의존성, Dockerfile, 시작 코드) 서버에 가기 전에 PR에서 멈춘다.
+  # 아직 푸시하지 않는다 (11-5b). ARM 러너는 공개 저장소에서 무료다.
+  image:
+    needs: checks
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      # 캐시(type=gha): 바뀌지 않은 층(apt, uv sync, 모델)은 다시 만들지 않는다. 첫 빌드 ~10분, 이후 몇 분
+      - name: Build image (arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: citedfinance:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # 가짜 키로 켠다: 앱은 켜지고(키가 없으면 시작하다 죽는다), OpenAI 확인은 실패해서 llm이 error여야 한다.
+      # 진짜 키는 CI에 두지 않는다 (decision 031)
+      - name: Smoke test on an empty data folder
+        run: |
+          mkdir -p ci-data
+          docker run -d --name app -p 8000:8000 -v "$PWD/ci-data:/app/data" \
+            -e OPENAI_API_KEY=sk-ci-fake -e OPENAI_MODEL=ci-fake-model -e LLAMA_CLOUD_API_KEY=ci-fake \
+            citedfinance:ci
+          bash deploy/smoke.sh http://localhost:8000 error
+
+      - name: App log
+        if: always()
+        run: docker logs app 2>&1 | tail -60 || true
