@@ -11,11 +11,11 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 ### 3.1 "Let me upload .mht files: Amazon's IR site gives filings in this format"
 - **Cause.** Uploads accepted PDF only. An .mht (MHTML) file is a saved web page: HTML plus images packed
   into one file, in the same MIME format as email.
-- **Fix.** The upload converts .mht/.mhtml and .htm/.html to PDF on the server (WeasyPrint), then
-  everything else is unchanged: cover detection, parsing, page citations, highlights. The converter reads
-  only the parts inside the file (no network, no local files), runs in a separate process with a time
-  limit, and the original file's sha256 identifies the document (decision 064).
-- **Status.** Done.
+- **Tried.** Converting .mht/.htm to PDF at upload worked for the real SEC filing (16 s, 517 MB) but
+  needed 1.2 GB for an IR-site HTML report, on a 2 GB server behind a 100 s request limit.
+- **Decision.** Withdrawn: a web page is not better than the PDF here (original pages, no conversion),
+  and the Amazon filing is available as a PDF on the same IR page. Uploads stay PDF only (decision 064).
+- **Status.** Closed: upload the PDF version.
 
 ### 3.2 "I can't tell which files are uploaded: the file list doesn't stand out"
 - **Cause.** Documents were small text rows under the folder; nothing invited a click.

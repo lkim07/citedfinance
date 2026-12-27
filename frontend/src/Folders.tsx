@@ -29,10 +29,6 @@ type Props = {
   onOpen: (doc: Doc) => void; // 문서 이름을 누르면 오른쪽에 PDF를 연다 (피드백 3.2)
 };
 
-// PDF와, 웹 페이지로 저장한 공시 (피드백 3.1: 아마존 IR은 .mht로 준다). 서버가 PDF로 바꾼다 (decision 064)
-const UPLOADABLE = /\.(pdf|mht|mhtml|htm|html)$/i;
-const ACCEPT = "application/pdf,.pdf,.mht,.mhtml,.htm,.html";
-
 const STEP_TEXT: Record<string, string> = {
   uploaded: "Waiting", parsing: "Reading the PDF", chunking: "Splitting into passages",
   indexing: "Indexing for search", extracting: "Extracting statements", ready: "Ready", failed: "Failed",
@@ -153,9 +149,9 @@ export function Folders(props: Props) {
     onDrop: (e: DragEvent) => {
       e.preventDefault();
       setDragOver(false);
-      const file = [...e.dataTransfer.files].find((f) => f.type === "application/pdf" || UPLOADABLE.test(f.name));
+      const file = [...e.dataTransfer.files].find((f) => f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf"));
       if (!file) {
-        setError("Drop a PDF, or a filing saved as a web page (.mht, .htm).");
+        setError("Drop a PDF file.");
         return;
       }
       upload(file);
@@ -164,7 +160,7 @@ export function Folders(props: Props) {
 
   return (
     <aside className={`folders${dragOver ? " drag-over" : ""}`} {...dropProps}>
-      {dragOver && <div className="drop-hint">Drop the filing to upload it to {current?.name}</div>}
+      {dragOver && <div className="drop-hint">Drop the PDF to upload it to {current?.name}</div>}
       <div className="folders-head">
         <h2>Folders</h2>
         <button type="button" className="icon" title="Hide folders" aria-label="Hide folders" onClick={onToggle}>«</button>
@@ -286,7 +282,7 @@ export function Folders(props: Props) {
       {current && (
         <>
           <h2>Documents</h2>
-          {docs.length === 0 && <p className="hint">No documents yet. Upload a 10-K, 10-Q or proxy (DEF 14A): PDF, or a web page saved as .mht or .htm.</p>}
+          {docs.length === 0 && <p className="hint">No documents yet. Upload a 10-K, 10-Q or proxy (DEF 14A) PDF.</p>}
           {current.deleting ? <p className="warn">Deleting this folder…</p> : null}
           {readOnly && <p className="hint">Shared sample: you can ask questions about it. Create your own folder to upload.</p>}
           <ul className="doc-list">
@@ -428,9 +424,9 @@ export function Folders(props: Props) {
           </ul>
 
           {!readOnly && <label className={`upload${busy ? " disabled" : ""}`}>
-            + Upload a 10-K, 10-Q or proxy
-            <span className="small-hint">PDF, .mht or .htm · or drag it here</span>
-            <input type="file" accept={ACCEPT} disabled={busy} hidden
+            + Upload a 10-K, 10-Q or proxy PDF
+            <span className="small-hint">or drag it here</span>
+            <input type="file" accept="application/pdf" disabled={busy} hidden
                    onChange={(e) => {
                      const file = e.target.files?.[0];
                      e.target.value = ""; // 같은 파일을 다시 골라도 onChange가 오게
