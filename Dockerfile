@@ -38,6 +38,9 @@ COPY backend/ backend/
 COPY --from=frontend /frontend/dist frontend/dist
 ENV FRONTEND_DIST=/app/frontend/dist
 
+# GHCR이 이 이미지(패키지)를 저장소에 연결한다: CI의 GITHUB_TOKEN이 이 패키지에 푸시할 수 있다 (11-5b)
+LABEL org.opencontainers.image.source="https://github.com/lkim07/citedfinance"
+
 EXPOSE 8000
 # 작업 폴더는 /app: 코드의 상대 경로 "data/..."가 볼륨(/app/data)을 가리킨다
 CMD ["uvicorn", "main:app", "--app-dir", "backend/api", "--host", "0.0.0.0", "--port", "8000"]

@@ -30,10 +30,21 @@ jobs:
         run: pytest -q tests
   # 11-5a: 서버와 같은 arm64에서 Docker 이미지를 만들고, 빈 데이터 폴더로 켜지는지 본다.
   # 이미지가 깨지면(의존성, Dockerfile, 시작 코드) 서버에 가기 전에 PR에서 멈춘다.
-  # 아직 푸시하지 않는다 (11-5b). ARM 러너는 공개 저장소에서 무료다.
+  # 11-5b: main에 머지되면(push) 스모크 테스트를 통과한 그 이미지를 GHCR에 푸시한다. PR에서는 푸시하지 않는다.
+  # ARM 러너는 공개 저장소에서 무료다.
   image:
     needs: checks
     runs-on: ubuntu-24.04-arm
+    # GITHUB_TOKEN 권한: 코드 읽기와 패키지(GHCR) 쓰기만. 이 작업이 끝나면 토큰도 만료된다 (개인 토큰 불필요)
+    permissions:
+      contents: read
+      packages: write
+    # main 푸시는 줄을 세운다: 머지 두 개가 겹쳐도 latest가 나중 커밋을 가리키게. PR은 새 커밋이 오면 이전 실행을 취소
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
     steps:
       - uses: actions/checkout@v4
 
@@ -62,3 +73,23 @@ jobs:
       - name: App log
         if: always()
         run: docker logs app 2>&1 | tail -60 || true
+
+      # 여기까지 왔으면 이 이미지는 빌드되고 켜지는 것이 확인됐다. 다시 빌드하지 않고 같은 이미지에 이름표만 붙여 올린다.
+      # 태그: 커밋 앞 7자리(되돌릴 때 쓰는 고정 이름) + latest(서버가 기본으로 받는 이름)
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          TAG="${GITHUB_SHA::7}"
+          for t in "$TAG" latest; do
+            docker tag citedfinance:ci "$IMAGE:$t"
+            docker push "$IMAGE:$t"
+          done
+          echo "Pushed \`$IMAGE:$TAG\` and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
