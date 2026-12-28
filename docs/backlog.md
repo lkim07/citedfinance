@@ -31,6 +31,24 @@ docs/decisions.md when it is decided, and delete it here when it is done.
   their PDFs or chunks, so they get requeued and fail. Either seed only when the processed data exists,
   or drop the seed and let the user upload. Needed so a reviewer can run the README steps.
 
+- **Home page** (beta feedback 2.5): product intro, how to use it, contact (contact@citedfinance.com).
+  Lead with who it is for, in their words (feedback 4.6): professionals who compare official multi-year
+  figures and are far from tech. Same positioning as the README's "Who it's for".
+
+## Multi-year analysis (Phase 12, first; beta feedback round 4)
+- **Eval first:** add "Broadcom net income CAGR FY2020-FY2025" (answer from the FY2020 10-K p58 and the
+  FY2025 10-K) to the golden set before fixing, so the fix is measured and stays fixed (feedback 4.4).
+- **CAGR as a code metric** (like EBITDA): (last / first)^(1 / years) - 1, each year's input with its page.
+  The LLM never does the arithmetic.
+- **Find why a year is missing** (Broadcom FY2020): facts not extracted, or net income vs net income
+  attributable to common stock (Broadcom had preferred stock in FY2020).
+- **Multi-year table per company:** revenue, operating income, net income, EPS for every uploaded 10-K
+  year, plus CAGR; each cell opens its source page. Ranked above the market overview: it is the core job.
+- **Annual reports with the 10-K inside** (Amazon Annual Report: shareholder letter first): look for the
+  10-K cover beyond the first pages (feedback 4.3). Also reproduce the SEC 2024 10-K failure.
+- **More sample questions:** compare two CEOs' compensation (proxy statements); why net income growth and
+  EPS growth differ (share count, buybacks).
+
 ## Accounts (after the closed beta)
 
 - **Self-serve plan changes.** Upgrading to a paid plan needs payments (e.g. Stripe checkout and
