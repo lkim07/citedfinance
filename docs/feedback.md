@@ -6,6 +6,35 @@ the cause we found (with evidence), what we did, and its status. Design choices 
 
 ---
 
+## Round 4 (2026-12-27)
+
+### 4.1 "Uploading many filings is convenient" (positive)
+- Broadcom 10-Ks FY2020-FY2025 uploaded for multi-year analysis; Alphabet, Amazon partly; next MSFT, Mastercard, Visa.
+
+### 4.2 "PDF only is enough" (positive)
+- Agrees with withdrawing web-page uploads (decision 064): focus on the core workload.
+
+### 4.3 Amazon 2024 Annual Report PDF and the SEC 2024 10-K fail to upload
+- **Cause (to confirm).** The annual report starts with the shareholder letter, so the 10-K cover is not on
+  the first pages that cover detection reads. The SEC 10-K needs its error message.
+- **Status.** Planned after 11-5.
+
+### 4.4 Broadcom CAGR FY2020-FY2025: "FY2020 net income is not in the data"
+- FY2020 10-K p58 shows net income $2,960 million. The answer computed 2023-2025 only (28.5%).
+- **Cause (to confirm).** FY2020 facts missing or not chosen (Broadcom had preferred stock in FY2020: net
+  income vs net income attributable to common stock), and CAGR is left to the LLM instead of code.
+- **Status.** Planned after 11-5.
+
+### 4.5 More sample questions
+- e.g. compare two CEOs' annual compensation; why net income growth and EPS growth differ in 2025.
+
+### 4.6 Who needs this
+- Investment staff at banks, insurers, endowments, corporates; Wall Street analysts; Korean securities firms,
+  asset managers, hedge funds. Comparing detailed multi-year numbers exactly is important but effortful,
+  so people fall back on notes or numbers quoted in the press. Many are far from tech.
+
+---
+
 ## Round 3 (2026-12-23)
 
 ### 3.1 "Let me upload .mht files: Amazon's IR site gives filings in this format"

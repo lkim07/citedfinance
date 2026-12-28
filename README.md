@@ -6,6 +6,12 @@ Ask questions about SEC filings (10-K, 10-Q, proxy statements) and get answers w
 cites the page it came from**, with the evidence highlighted in the PDF. The focus is the question that
 number-reading tools answer poorly: **why did profit change?**
 
+**Who it's for:** people whose job is comparing official figures across years and companies: investment
+staff at banks, insurers, endowments, funds and corporate treasuries, and sell-side or buy-side analysts.
+Checking detailed multi-year numbers is important but slow, so in practice people fall back on old notes
+or figures quoted in the press. Here they upload the filings (PDF) and ask in plain English; no
+spreadsheets or technical setup.
+
 > **Status (December 2026):** deployed on AWS behind Cloudflare, with nightly backups. CI/CD and
 > monitoring are next ([roadmap](#roadmap)).
 

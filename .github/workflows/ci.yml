@@ -93,3 +93,51 @@ jobs:
             docker push "$IMAGE:$t"
           done
           echo "Pushed \`$IMAGE:$TAG\` and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # 11-5c: 푸시한 이미지를 서버에 배포한다. main 푸시에서만, image 작업이 성공한 뒤에만.
+  # 키를 저장하지 않는다: GitHub이 이 실행에 OIDC 토큰을 발급하고, AWS가 그 토큰을 보고
+  # 'lkim07/citedfinance의 main'일 때만 배포 역할(citedfinance-deploy)을 1시간짜리로 빌려준다.
+  # 그 역할은 app=citedfinance 태그가 붙은 서버에 셸 명령 보내기와 결과 읽기만 할 수 있다 (deploy/aws/deploy-policy.json).
+  deploy:
+    needs: image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # OIDC 토큰을 받을 권한
+      contents: read
+    concurrency:
+      group: deploy-production   # 배포는 한 번에 하나: 겹치면 기다린다
+      cancel-in-progress: false
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-west-2
+
+      # 서버의 deploy.sh와 smoke.sh도 이 커밋의 것으로 받는다: 코드와 배포 절차가 같은 버전이다
+      - name: Deploy with SSM Run Command
+        env:
+          INSTANCE: ${{ secrets.DEPLOY_INSTANCE_ID }}
+        run: |
+          TAG="${GITHUB_SHA::7}"
+          RAW="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/deploy"
+          PARAMS=$(jq -cn --arg raw "$RAW" --arg tag "$TAG" '{
+            commands: ["set -e", "cd /opt/citedfinance",
+                       "curl -fsSL \($raw)/deploy.sh -o deploy.sh",
+                       "curl -fsSL \($raw)/smoke.sh -o smoke.sh",
+                       "bash deploy.sh \($tag)"],
+            executionTimeout: ["900"]}')
+          ID=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+                 --comment "deploy $TAG" --parameters "$PARAMS" --query Command.CommandId --output text)
+          echo "SSM command $ID"
+          STATUS=Pending
+          for _ in $(seq 1 90); do   # 최대 15분
+            sleep 10
+            STATUS=$(aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
+                       --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in Success|Failed|Cancelled|TimedOut) break ;; esac
+          done
+          aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
+          echo "Deploy of \`$TAG\`: **$STATUS**" >> "$GITHUB_STEP_SUMMARY"
+          test "$STATUS" = Success
