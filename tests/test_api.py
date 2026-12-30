@@ -1,9 +1,9 @@
-"""API 테스트: 가짜 Deps와 가짜 ask로 엔드포인트 모양만 확인한다 (모델, Milvus, OpenAI 없이)."""
+"""API tests: check only endpoint shapes with fake Deps and a fake ask (no model, Milvus or OpenAI)."""
 from contextlib import closing
 
 import pytest
 
-pytest.importorskip("fastapi")  # CI에서 fastapi가 없으면 건너뛴다
+pytest.importorskip("fastapi")  # skipped in CI if fastapi is missing
 from fastapi.testclient import TestClient  # noqa: E402
 
 import auth_api  # noqa: E402
@@ -14,7 +14,7 @@ from service import Deps  # noqa: E402
 
 REGISTRY = [{"doc_id": "amat-10k-fy2025", "doc_type": "10-K", "fiscal_year": 2025, "company_id": "amat",
              "file": "amat_10k_fy2025.pdf", "company": "Applied Materials"}]
-# 로그인 대신 (Phase 11-3): current_user를 이 사용자로 바꿔 끼운다
+# Instead of signing in (Phase 11-3): swap current_user for this user
 USER = {"id": 1, "email": "owner@example.com", "name": None, "plan": "free", "is_admin": False}
 
 
@@ -22,10 +22,10 @@ USER = {"id": 1, "email": "owner@example.com", "name": None, "plan": "free", "is
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "app.db")
     with closing(store.connect()) as conn:
-        store.add_company(conn, "amat", "Applied Materials")  # 공유 샘플 (owner 없음)
+        store.add_company(conn, "amat", "Applied Materials")  # shared sample (no owner)
     main.STATE["deps"] = Deps(embedder=None, milvus=None, llm=None, model="m", router_model="m",
                               collection="test", registry=REGISTRY)
-    uploads.WORKER["worker"] = object()  # 실제 워커(임베딩 모델, Milvus)를 띄우지 않는다
+    uploads.WORKER["worker"] = object()  # do not start the real worker (embedding model, Milvus)
     monkeypatch.setattr(main, "ask", lambda question, deps, k, route, decompose, company="amat": {
         "question": question, "status": "answered", "k": k, "route": {"docs": [], "decomposed": decompose}})
     main.app.dependency_overrides[auth_api.current_user] = lambda: USER

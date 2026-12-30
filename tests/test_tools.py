@@ -1,6 +1,6 @@
-"""비교 에이전트의 도구 (Phase 10-2). LLM 없이: 도구가 무엇을 돌려주고, 잘못된 입력에 어떻게 답하는지.
+"""Tools for the comparison agent (Phase 10-2). No LLM: what the tools return and how they answer bad input.
 
-숫자는 진짜 추출 결과를 쓴다: Valero와 Lam 테스트의 청크(실제 LlamaParse 출력)를 extract로 읽는다.
+Numbers are real extraction results: the Valero and Lam test chunks (real LlamaParse output) are read with extract.
 """
 
 import json
@@ -38,7 +38,7 @@ DOCS = [
      "fiscal_year": 2026, "period_end": None},
     {"doc_id": "lrcx-10k-fy2025", "company_id": "lrcx", "company": "Lam Research", "doc_type": "10-K",
      "fiscal_year": 2025, "period_end": "2025-06-29"},
-    # 올렸지만 숫자 추출이 실패한 회사
+    # A company uploaded but whose number extraction failed
     {"doc_id": "mpc-10k-fy2025", "company_id": "mpc", "company": "Marathon Petroleum", "doc_type": "10-K",
      "fiscal_year": 2025, "period_end": "2025-12-31"},
 ]
@@ -68,7 +68,7 @@ def test_list_companies_shows_which_reports_have_numbers(ctx):
     out = call_tool(ctx, "list_companies", "{}")
     companies = {c["company_id"]: c for c in out["companies"]}
     assert set(companies) == {"vlo", "lrcx", "mpc"}
-    assert [d["has_numbers"] for d in companies["vlo"]["documents"]] == [False, True]  # 최신(프록시) 먼저
+    assert [d["has_numbers"] for d in companies["vlo"]["documents"]] == [False, True]  # newest (the proxy) first
     assert companies["mpc"]["documents"][0]["has_numbers"] is False
     assert "gross_margin" in out["metrics"]
 
@@ -79,8 +79,8 @@ def test_missing_value_is_returned_with_its_reason_not_dropped(ctx):
     m = by_name(out)
     assert m["rd_intensity"]["value"] is None and m["rd_intensity"]["reason"] == "not_reported"
     assert m["gross_margin"]["value"] == 4.4 and "cost" in m["gross_margin"]["note"]
-    assert {s["page"] for s in m["gross_margin"]["sources"]} == {77}  # 출처가 PDF 쪽까지 따라간다
-    assert out["doc_id"] == "vlo-10k-fy2025" and out["period_end"] == "2025-12-31"  # 프록시가 아니라 10-K
+    assert {s["page"] for s in m["gross_margin"]["sources"]} == {77}  # the source follows all the way to the PDF page
+    assert out["doc_id"] == "vlo-10k-fy2025" and out["period_end"] == "2025-12-31"  # the 10-K, not the proxy
 
 
 def test_bad_inputs_come_back_as_errors_with_hints(ctx):
@@ -100,7 +100,7 @@ def test_compare_flags_fiscal_years_that_end_months_apart(ctx):
     assert out["max_offset_months"] == 6 and "growth rates cover different months" in out["period_warning"]
     lam_margin = by_name(out["companies"][1])["net_margin"]["value"]
     assert lam_margin == round(5358217 / 18435591 * 100, 1)
-    assert by_name(out["companies"][0])["net_margin"]["value"] == round(2348 / 122687 * 100, 1)  # 지배주주 몫
+    assert by_name(out["companies"][0])["net_margin"]["value"] == round(2348 / 122687 * 100, 1)  # attributable to the parent
 
 
 def test_compare_keeps_going_when_one_company_has_no_numbers(ctx):
@@ -119,7 +119,7 @@ def test_explain_change_adds_up_and_puts_the_biggest_driver_first(ctx):
     assert out["explains"] == "net_income_attributable" and out["change"] == 2348 - 2770
     assert sum(d["contribution"] for d in out["drivers"]) == pytest.approx(out["change"])
     assert out["drivers"][0]["item"] == "cost_of_products_sold"  # +7,821
-    assert all(d["contribution"] != 0 for d in out["drivers"])  # 이자(0)는 뺀다
+    assert all(d["contribution"] != 0 for d in out["drivers"])  # interest (0) is left out
     assert out["eps_diluted"]["reported_change"] == pytest.approx(-1.01)
     assert out["unit"] == "USD_millions"
 
@@ -129,7 +129,7 @@ def test_search_stays_inside_the_company_and_trims_text(ctx):
     assert ctx.calls == [("vlo", "why refining margin fell", 5)]
     assert len(out["results"][0]["text"]) == tools.SEARCH_TEXT_CHARS
     out = call_tool(ctx, "search_filing", {"company_id": "xom", "query": "margin"})
-    assert "unknown company" in out["error"] and len(ctx.calls) == 1  # 검색까지 가지 않는다
+    assert "unknown company" in out["error"] and len(ctx.calls) == 1  # it never gets as far as search
 
 
 def test_schemas_are_strict_and_list_only_known_companies(ctx):
@@ -138,7 +138,7 @@ def test_schemas_are_strict_and_list_only_known_companies(ctx):
     for t in schemas.values():
         p = t["parameters"]
         assert t["strict"] is True and p["additionalProperties"] is False
-        assert set(p["required"]) == set(p["properties"])  # strict 모드: 선택 입력도 required + null 허용
+        assert set(p["required"]) == set(p["properties"])  # strict mode: optional inputs are required + nullable
     assert schemas["get_metrics"]["parameters"]["properties"]["company_id"]["enum"] == ["lrcx", "mpc", "vlo"]
     assert schemas["get_metrics"]["parameters"]["properties"]["fiscal_year"]["type"] == ["integer", "null"]
     no_search = Context(documents=DOCS, load_facts=lambda d: [])
@@ -149,14 +149,14 @@ def test_call_tool_never_raises(ctx):
     assert "unknown tool" in call_tool(ctx, "delete_company", "{}")["error"]
     assert "not valid JSON" in call_tool(ctx, "get_metrics", "{company_id: vlo")["error"]
     assert "missing argument" in call_tool(ctx, "get_metrics", {"company_id": "vlo"})["error"]
-    json.dumps(call_tool(ctx, "explain_change", {"company_id": "lrcx", "fiscal_year": None}))  # 결과는 JSON이 된다
+    json.dumps(call_tool(ctx, "explain_change", {"company_id": "lrcx", "fiscal_year": None}))  # the result serializes to JSON
 
 
 def test_ebitda_is_computed_by_code_and_labeled(ctx):
-    """평가 t03: LLM이 검색 4번으로 EBITDA를 조합했다. 이제 도구가 계산하고 '보고된 숫자가 아님'을 붙인다."""
+    """Eval t03: the LLM assembled EBITDA from 4 searches. Now the tool computes it and marks it 'not a reported number'."""
     out = call_tool(ctx, "compare_metrics", {"company_ids": ["vlo", "lrcx"], "metrics": ["ebitda", "ebitda_margin"]})
     vlo_m, lam_m = by_name(out["companies"][0]), by_name(out["companies"][1])
-    assert vlo_m["ebitda"]["value"] == (3181 + 3158) * 1e6  # 현금흐름표의 감가상각 (원가 안의 것 포함)
+    assert vlo_m["ebitda"]["value"] == (3181 + 3158) * 1e6  # depreciation from the cash flow statement (including the part inside costs)
     assert lam_m["ebitda"]["value"] == (5900968 + 386277) * 1e3
     assert lam_m["ebitda_margin"]["value"] == round((5900968 + 386277) / 18435591 * 100, 1)
     assert "not reported" in vlo_m["ebitda"]["note"]

@@ -1,8 +1,8 @@
-"""비교 기준 TTM -> 회계연도 -> 최근 분기 (decision 062). 숫자는 Valero 10-Q의 진짜 추출 결과.
+"""Comparison basis TTM -> fiscal year -> latest quarter (decision 062). Numbers are real extraction results from Valero's 10-Q.
 
-베타 피드백 2.7: Google 폴더에 10-Q만 있으면 비교가 "숫자가 없다"고 답했다.
-'goog'는 Valero 10-Q 숫자를 다른 회사 id로 빌려 쓴다 (10-Q만 있는 회사).
-손으로 계산한 정답 (3개월, 백만 달러): 순이익률 = 주주 몫 순이익 / 매출.
+Beta feedback 2.7: with only a 10-Q in a Google folder, comparisons answered "no numbers".
+'goog' borrows Valero's 10-Q numbers under another company id (a company with only a 10-Q).
+Answers computed by hand (3 months, millions of dollars): net margin = net income attributable to shareholders / revenue.
 """
 
 import sys
@@ -17,7 +17,7 @@ import test_ttm as base  # noqa: E402
 from bridge import latest_quarter  # noqa: E402
 from tools import Context, ToolError, compare_metrics, get_metrics, list_companies, resolve_basis  # noqa: E402
 
-facts = base.facts  # 같은 모듈 픽스처 (Valero 10-K, 10-Q 추출)
+facts = base.facts  # fixture from the same module (Valero 10-K and 10-Q extraction)
 GOOG_Q = {**base.QUARTER, "doc_id": "goog-10q-2026-09-30", "company_id": "goog", "company": "Alphabet Inc."}
 VLO_Q2 = {**base.QUARTER, "doc_id": "vlo2-10q-2026-09-30", "company_id": "vlo2", "company": "Valero copy"}
 
@@ -35,9 +35,9 @@ def test_quarter_only_company_gets_the_quarter_basis(facts):
     ni = (q.get("net_income_attributable") or q["net_income"])["value"]
     m = {x["name"]: x for x in block["metrics"]}
     assert m["net_margin"]["value"] == round(ni / q["net_revenue"]["value"] * 100, 1)
-    assert {s["months"] for s in m["net_margin"]["sources"]} == {3}  # 9개월 누적이 섞이지 않는다
-    assert m["revenue_growth"]["value"] == round((46098 - 32168) / 32168 * 100, 1)  # 작년 같은 분기 대비
-    assert m["free_cash_flow"]["value"] is None  # 현금흐름표는 누적만 있다: 분기로 만들지 않는다
+    assert {s["months"] for s in m["net_margin"]["sources"]} == {3}  # nine-month year-to-date does not mix in
+    assert m["revenue_growth"]["value"] == round((46098 - 32168) / 32168 * 100, 1)  # vs the same quarter last year
+    assert m["free_cash_flow"]["value"] is None  # the cash flow statement has only year-to-date: no quarter is built from it
 
 
 def test_auto_order_ttm_then_fiscal_year_then_quarter(facts):
@@ -56,7 +56,7 @@ def test_compare_two_quarter_only_companies(facts):
 
 
 def test_mixed_companies_are_not_mixed_and_say_what_to_upload(facts):
-    """vlo는 10-K가 있고 goog는 10-Q만: 1년과 3개월을 섞지 않는다. goog는 빠지고 무엇을 올리면 되는지 알려 준다."""
+    """vlo has a 10-K and goog only a 10-Q: one year and three months are not mixed. goog is left out, with what to upload."""
     out = compare_metrics(context(facts, [base.ANNUAL, GOOG_Q]), ["vlo", "goog"], ["net_margin"])
     assert out["basis"] == "fiscal_year"
     assert [u["company_id"] for u in out["unavailable"]] == ["goog"]
@@ -74,8 +74,8 @@ def test_explicit_quarter_without_10q_is_an_error(facts):
 
 
 def test_latest_quarter_keeps_only_three_month_columns(facts):
-    """10-Q에는 같은 해가 두 번 (3개월, 9개월 누적). 분기 기준은 3개월 열만 쓴다."""
+    """A 10-Q shows the same year twice (3 months, 9 months year-to-date). The quarter basis uses only the 3-month columns."""
     q = latest_quarter(facts[base.QUARTER["doc_id"]])
     assert {f["months"] for f in q} == {3} and {f["period"] for f in q} == {2025, 2026}
     revenue = {f["period"]: f["value"] for f in q if f["item"] == "net_revenue"}
-    assert revenue == {2026: 46098.0, 2025: 32168.0}  # 9개월 누적(122,955)이 아니다
+    assert revenue == {2026: 46098.0, 2025: 32168.0}  # not the nine-month year-to-date (122,955)

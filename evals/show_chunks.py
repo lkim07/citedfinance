@@ -1,9 +1,9 @@
-"""한 문서의 특정 페이지에 어떤 청크가 있는지 그대로 보여준다.
+"""Show exactly which chunks are on a given page of one document.
 
-golden.jsonl에 quote/alternatives를 넣기 전에, 청크 텍스트에 실제로 어떻게 적혀 있는지
-(표 행이 '|'로 나뉘었는지, '$'가 붙었는지 등) 확인하는 용도.
+Before adding quote/alternatives to golden.jsonl, check how the chunk text actually writes them
+(whether table rows are split by '|', whether '$' is attached, etc.).
 
-사용법:
+Usage:
     python evals/show_chunks.py --doc amat-10k-fy2024 --page 82
     python evals/show_chunks.py --doc amat-10k-fy2024 --page 82 --grep Display
 """

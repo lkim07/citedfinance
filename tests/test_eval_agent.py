@@ -1,4 +1,4 @@
-"""에이전트 평가의 채점 (Phase 10-4). 채점이 틀리면 평가 숫자가 거짓말을 한다: 채점 규칙부터 시험한다."""
+"""Scoring of the agent eval (Phase 10-4). If scoring is wrong the eval numbers lie: test the scoring rules first."""
 
 import sys
 from pathlib import Path
@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "evals"), str(ROOT / "backend" / "agent")]
 
 import eval_agent as ev  # noqa: E402
-from test_loop import ctx  # noqa: E402,F401  (fixture: Valero와 Lam의 진짜 추출 숫자)
+from test_loop import ctx  # noqa: E402,F401  (fixture: real extracted numbers for Valero and Lam)
 
 Q = {"id": "c02", "numbers": ["29.4%", "4.2%"], "must_mention": [r"month|fiscal years? end"],
      "status": ["answered"], "tools": {"required": ["compare_metrics"], "forbidden": []}}
@@ -53,7 +53,7 @@ def test_summary_counts_instability():
 
 
 def test_gold_numbers_come_from_the_tools(ctx):  # noqa: F811
-    """Valero와 Lam만 나오는 질문의 정답을 진짜 추출 숫자로 확인한다 (AMAT는 서버의 validate로)."""
+    """Check the answers to questions involving only Valero and Lam against real extracted numbers (AMAT via validate on the server)."""
     qs = [q for q in ev.load_questions() if set(q["companies"]) <= {"vlo", "lrcx"} and not q.get("requires")]
     assert {q["id"] for q in qs} >= {"s01", "s03", "c02", "w01", "w02", "t01", "t04"}
     assert ev.validate(qs, ctx) == []
@@ -70,5 +70,5 @@ def test_question_file_is_well_formed():
     assert {q["category"] for q in qs} == {"single", "compare", "why", "trap"}
     for q in qs:
         for g in q["numbers"]:
-            ev.gold_value(g)  # 숫자 하나로 읽혀야 한다
+            ev.gold_value(g)  # must read as a single number
         assert set(q["status"]) <= {"answered", "partial", "no_evidence"}

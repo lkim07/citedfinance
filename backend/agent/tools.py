@@ -1,14 +1,14 @@
-"""비교 에이전트의 도구들 (Phase 10-2, decision 044).
+"""Tools for the comparison agent (Phase 10-2, decision 044).
 
-도구 = (이름, 설명, 입력 스키마, 함수). 에이전트 루프(10-3)는 LLM이 고른 도구를 call_tool()로 부른다.
+Tool = (name, description, input schema, function). The agent loop (10-3) calls the tool the LLM picked through call_tool().
 
-규칙:
-- 숫자는 도구가 계산한다 (decision 042). LLM에게 원본 facts를 통째로 주지 않는다: 주면 다시 계산하려 한다.
-- 입력은 열거형으로 좁힌다. 회사 id는 지금 등록된 회사만, 지표는 metrics.DEFINITIONS의 13개만.
-- 오류도 결과다: 예외 대신 {"error": ..., 고칠 단서}를 돌려준다. LLM이 읽고 고쳐서 다시 부를 수 있다.
-- 모든 숫자에 출처(doc_id, 쪽, chunk_id)가 붙는다. 답변의 하이라이트가 여기서 온다.
+Rules:
+- Tools compute the numbers (decision 042). The LLM never gets raw facts wholesale: given them, it tries to recompute.
+- Inputs are narrowed with enums. Company ids are only the registered companies; metrics only the 13 in metrics.DEFINITIONS.
+- Errors are results too: instead of raising, return {"error": ..., hints to fix it}. The LLM can read them and call again.
+- Every number carries its source (doc_id, page, chunk_id). Answer highlights come from here.
 
-여기 함수는 순수하다: 데이터는 Context로 받는다 (테스트는 가짜 Context, 서버는 진짜 DB와 검색).
+These functions are pure: data comes in through Context (tests use a fake Context, the server a real DB and search).
 """
 
 import json
@@ -25,30 +25,30 @@ from ttm import build_ttm, ttm_metrics  # noqa: E402
 BASES = ["auto", "ttm", "fiscal_year", "quarter"]
 
 MAX_COMPANIES = 5
-SEARCH_TEXT_CHARS = 1200  # 검색 결과 청크 하나의 최대 길이: 길면 LLM 입력(토큰)이 금방 찬다
+SEARCH_TEXT_CHARS = 1200  # max length of one search result chunk: long chunks fill the LLM input (tokens) fast
 
 
 @dataclass
 class Context:
-    """도구가 읽는 데이터. 회사 경계(decision 033/036)도 여기서 지킨다: documents에 없는 회사는 없다."""
+    """Data the tools read. The company boundary (decisions 033/036) is enforced here too: a company not in documents does not exist."""
 
-    documents: list[dict]  # ready 문서들: doc_id, company_id, company, doc_type, fiscal_year, period_end
-    load_facts: Callable[[str], list[dict]]  # doc_id -> 그 문서의 숫자들
-    search: Callable[[str, str, int], list[dict]] | None = None  # (company_id, query, k) -> 청크들
+    documents: list[dict]  # ready documents: doc_id, company_id, company, doc_type, fiscal_year, period_end
+    load_facts: Callable[[str], list[dict]]  # doc_id -> that document's numbers
+    search: Callable[[str, str, int], list[dict]] | None = None  # (company_id, query, k) -> chunks
 
     def company_ids(self) -> list[str]:
         return sorted({d["company_id"] for d in self.documents})
 
 
 class ToolError(Exception):
-    """LLM에게 돌려줄 오류. 메시지와 함께 고칠 단서(known 등)를 담는다."""
+    """An error returned to the LLM. Carries a message and hints to fix it (known, etc.)."""
 
     def __init__(self, message: str, **hints):
         super().__init__(message)
         self.payload = {"error": message, **hints}
 
 
-# --- 공통 -------------------------------------------------------------------------------------
+# --- Shared -------------------------------------------------------------------------------------
 
 def check_company(ctx: Context, company_id: str) -> None:
     if company_id not in ctx.company_ids():
@@ -56,7 +56,7 @@ def check_company(ctx: Context, company_id: str) -> None:
 
 
 def annual_report(ctx: Context, company_id: str, fiscal_year: int | None) -> dict:
-    """그 회사의 10-K. 연도를 안 주면 가장 최근 것. 숫자가 없는 10-K(추출 실패)는 건너뛴다."""
+    """The company's 10-K. Without a year, the latest. Skips 10-Ks with no numbers (extraction failed)."""
     check_company(ctx, company_id)
     reports = sorted((d for d in ctx.documents if d["company_id"] == company_id and d["doc_type"] == "10-K"),
                      key=lambda d: d["fiscal_year"] or 0, reverse=True)
@@ -68,7 +68,7 @@ def annual_report(ctx: Context, company_id: str, fiscal_year: int | None) -> dic
     available = sorted({d["fiscal_year"] for d in ctx.documents
                         if d["company_id"] == company_id and d["doc_type"] == "10-K"})
     hint = None
-    if not available and latest_10q(ctx, company_id):  # 10-Q만 있다: 무엇이 있으면 되는지 알려 준다
+    if not available and latest_10q(ctx, company_id):  # only 10-Qs: say what would make it work
         hint = (f"{company_id} has only a 10-Q here. Upload its 10-K for a fiscal-year comparison, or compare "
                 "on basis 'quarter' if every company has a 10-Q.")
     raise ToolError(f"no annual report with numbers for {company_id}"
@@ -81,35 +81,35 @@ def check_metrics(metrics: list[str]) -> list[str]:
     if unknown or not metrics:
         raise ToolError(f"unknown metrics: {unknown}" if unknown else "no metrics requested",
                         known_metrics=list(DEFINITIONS))
-    return list(dict.fromkeys(metrics))  # 순서는 지키고 중복은 뺀다
+    return list(dict.fromkeys(metrics))  # keep order, drop duplicates
 
 
 def document_ref(doc_id: str) -> str:
-    """문서 자체를 가리키는 인용 id. 결산일, 회계연도처럼 표지에서 읽은 정보의 출처 (청크가 아니다)."""
+    """Citation id for the document itself. Source of cover-page facts such as period end and fiscal year (not a chunk)."""
     return f"{doc_id}:document"
 
 
 def metric_view(m, statement_chunks: list[str] | None = None) -> dict:
-    """LLM에게 보여 줄 지표 하나. 값이 없으면 null과 이유 (빼지 않는다: 빼면 LLM이 기억으로 채운다)."""
+    """One metric as shown to the LLM. Missing values stay as null with a reason (not dropped: dropped values get filled from memory)."""
     d = as_dict(m)
     out = {"name": d["name"], "value": d["value"], "unit": d["unit"]}
     if d["reason"]:
         out["reason"] = d["reason"]
     if d["note"]:
         out["note"] = d["note"]
-    # TTM 숫자는 계산 재료 세 개(10-K 1년치, 10-Q 올해 누적, 10-Q 작년 누적)로 펼친다: 출처가 PDF까지 간다
+    # TTM numbers expand into their three inputs (10-K full year, 10-Q this year-to-date, 10-Q last year-to-date) so the source reaches the PDF
     inputs = [src for f in d["inputs"] for src in (f.get("sources") or [f])]
     out["sources"] = [{"item": f["item"], "fiscal_year": f["period"], "months": f.get("months") or 12,
                        "value": f["value"], "unit": f["unit"], "page": f["page"], "chunk_id": f["chunk_id"]}
                       for f in inputs]
     if d["reason"] == "not_reported" and statement_chunks:
-        # '보고하지 않았다'의 근거: 그 줄이 없는 손익계산서. 인용할 수 있고, 화면은 그 표를 보여 준다
+        # Evidence for 'not reported': the income statement without that line. It can be cited, and the screen shows that table
         out["checked"] = [{"chunk_id": c, "what": "income statement, no such line"} for c in statement_chunks]
     return out
 
 
 def latest_10q(ctx: Context, company_id: str) -> dict | None:
-    """숫자가 있는 가장 최근 10-Q (없으면 None)."""
+    """The latest 10-Q with numbers (None if there is none)."""
     quarters = sorted((d for d in ctx.documents if d["company_id"] == company_id and d["doc_type"] == "10-Q"
                        and ctx.load_facts(d["doc_id"])), key=lambda d: d["period_end"] or "", reverse=True)
     return quarters[0] if quarters else None
@@ -121,7 +121,7 @@ def has_annual(ctx: Context, company_id: str) -> bool:
 
 
 def ttm_for(ctx: Context, company_id: str) -> dict:
-    """그 회사의 TTM: 숫자가 있는 가장 최근 10-Q + 그 전 회계연도의 10-K. {'ttm': ..., 'why': 못 쓰는 이유}."""
+    """The company's TTM: the latest 10-Q with numbers + the 10-K of the prior fiscal year. {'ttm': ..., 'why': reason it cannot be used}."""
     check_company(ctx, company_id)
     quarters = sorted((d for d in ctx.documents if d["company_id"] == company_id and d["doc_type"] == "10-Q"
                        and ctx.load_facts(d["doc_id"])), key=lambda d: d["period_end"] or "", reverse=True)
@@ -140,16 +140,16 @@ def ttm_for(ctx: Context, company_id: str) -> dict:
 
 def company_block(ctx: Context, company_id: str, metrics: list[str], fiscal_year: int | None,
                   basis: str = "fiscal_year"):
-    """basis: 'ttm'(최근 12개월), 'fiscal_year'(10-K 한 해), 'quarter'(최근 10-Q의 분기 vs 작년 같은 분기).
+    """basis: 'ttm' (last twelve months), 'fiscal_year' (one 10-K year), 'quarter' (latest 10-Q quarter vs the same quarter last year).
 
-    고르는 규칙은 resolve_basis.
+    resolve_basis picks it.
     """
     if basis == "quarter":
         check_company(ctx, company_id)
         q = latest_10q(ctx, company_id)
         if q is None:
             raise ToolError(f"no 10-Q with numbers for {company_id}", try_basis="fiscal_year")
-        facts = latest_quarter(ctx.load_facts(q["doc_id"]))  # 3개월 열만: 9개월 누적과 섞이지 않게
+        facts = latest_quarter(ctx.load_facts(q["doc_id"]))  # three-month columns only, so they do not mix with nine-month year-to-date
         months = facts[0].get("months") or 12
         computed = company_metrics(facts, q)
         statement_chunks = sorted({f["chunk_id"] for f in facts})
@@ -188,10 +188,10 @@ def company_block(ctx: Context, company_id: str, metrics: list[str], fiscal_year
 
 def resolve_basis(ctx: Context, company_ids: list[str], basis: str | None,
                   fiscal_year: int | None = None) -> tuple[str, str | None]:
-    """(쓸 기준, 설명). 비교는 모든 회사가 같은 기준이어야 한다 (TTM과 회계연도를 섞지 않는다).
+    """(basis to use, explanation). A comparison needs the same basis for every company (TTM and fiscal year never mixed).
 
-    auto: 모든 회사에 TTM이 있으면 TTM, 하나라도 없으면 모두 회계연도 (decision 048, 10-1에서 정한 원칙).
-    연도를 지정했으면 회계연도.
+    auto: TTM if every company has TTM; if any lacks it, fiscal year for all (decision 048, the rule set in 10-1).
+    A given year means fiscal year.
     """
     basis = basis or "auto"
     if basis not in BASES:
@@ -204,20 +204,20 @@ def resolve_basis(ctx: Context, company_ids: list[str], basis: str | None,
     missing = {c: why for c, why in missing.items() if why}
     if not missing:
         return "ttm", "Compared on trailing twelve months (latest 10-Q)."
-    # 순서: TTM -> 회계연도 -> 최근 분기 (decision 062). 기간 길이가 다른 숫자는 섞지 않는다
+    # Order: TTM -> fiscal year -> latest quarter (decision 062). Numbers covering different lengths of time are never mixed
     no_annual = [c for c in company_ids if not has_annual(ctx, c)]
     if no_annual and all(latest_10q(ctx, c) for c in company_ids):
         return "quarter", (f"{', '.join(no_annual)} {'has' if len(no_annual) == 1 else 'have'} no 10-K here, so all "
                            "companies are compared on their latest quarter (3 months, 10-Q, unaudited) against "
                            "the same quarter a year earlier.")
-    # '모든 회사에 없다'로 읽히지 않게, 있는 회사와 없는 회사를 나눠 적는다 (실제로 모델이 그렇게 옮겨 적었다)
+    # List the companies that have it and those that don't separately, so it is not read as 'none have it' (the model really copied it that way)
     have = [c for c in company_ids if c not in missing]
     lacking = "; ".join(f"{c} ({why})" for c, why in missing.items())
     head = f"TTM is available for {', '.join(have)} but not for {lacking}" if have else f"TTM is not available for {lacking}"
     return "fiscal_year", f"{head}, so all companies are compared by fiscal year."
 
 
-# --- 도구 -------------------------------------------------------------------------------------
+# --- Tools -------------------------------------------------------------------------------------
 
 def list_companies(ctx: Context) -> dict:
     companies = {}
@@ -242,10 +242,10 @@ def get_metrics(ctx: Context, company_id: str, metrics: list[str], fiscal_year: 
 
 
 def compare_metrics(ctx: Context, company_ids: list[str], metrics: list[str], basis: str | None = None) -> dict:
-    """회사마다 같은 기준(TTM 또는 회계연도)으로 같은 지표를 계산하고, 기간이 어긋나는지 한 곳에서 판정한다.
+    """Compute the same metric for each company on the same basis (TTM or fiscal year) and judge period mismatches in one place.
 
-    get_metrics를 회사마다 불러도 숫자는 같다. 이 도구를 따로 두는 이유: 기준을 모든 회사에 똑같이 고르고,
-    기간 경고(compare_periods)를 LLM이 잊지 않게 결과에 붙여서 준다.
+    Calling get_metrics per company gives the same numbers. Why a separate tool: it picks the basis identically for every company,
+    and attaches the period warning (compare_periods) to the result so the LLM does not forget it.
     """
     metrics = check_metrics(metrics)
     company_ids = list(dict.fromkeys(company_ids))
@@ -258,7 +258,7 @@ def compare_metrics(ctx: Context, company_ids: list[str], metrics: list[str], ba
     for c in company_ids:
         try:
             block, computed = company_block(ctx, c, metrics, None, chosen)
-        except ToolError as e:  # 한 회사가 없어도 나머지는 보여 준다: 무엇이 빠졌는지 함께
+        except ToolError as e:  # show the rest even if one company is missing, along with what is missing
             failed.append({"company_id": c, **e.payload})
             continue
         blocks.append(block)
@@ -272,7 +272,7 @@ def compare_metrics(ctx: Context, company_ids: list[str], metrics: list[str], ba
 
 
 def explain_change(ctx: Context, company_id: str, fiscal_year: int | None = None) -> dict:
-    """순이익이 전년보다 왜 변했나: 손익계산서 항목별 기여도 (합 = 순이익 변화). 희석 EPS 분해도 함께."""
+    """Why net income changed from the prior year: contribution of each income statement line (sum = change in net income). Diluted EPS breakdown too."""
     doc = annual_report(ctx, company_id, fiscal_year)
     facts = ctx.load_facts(doc["doc_id"])
     try:
@@ -283,7 +283,7 @@ def explain_change(ctx: Context, company_id: str, fiscal_year: int | None = None
     out = {
         "company_id": company_id, "doc_id": doc["doc_id"], "fiscal_year": b["year"], "prior_year": b["prior_year"],
         "unit": next((f["unit"] for f in facts if f["item"] == b["target"]), None),
-        "explains": b["target"],  # net_income 또는 net_income_attributable (지배주주 몫)
+        "explains": b["target"],  # net_income or net_income_attributable (the parent's share)
         "net_income": b["net_income"], "net_income_prior": b["net_income_prior"], "change": b["change"],
         "drivers": [{"item": d["item"], "label": d["label"], "prior": d["prior"], "current": d["current"],
                      "contribution": d["contribution"], "page": d["page"], "chunk_id": d["chunk_id"]}
@@ -297,12 +297,12 @@ def explain_change(ctx: Context, company_id: str, fiscal_year: int | None = None
                               "share_count_effect": round(e["effects"]["shares"], 3),
                               "shares_diluted": e["shares"], "shares_diluted_prior": e["shares_prior"]}
     except (KeyError, ValueError):
-        pass  # EPS 분해는 덤이다: 없어도 브리지는 쓸 수 있다
+        pass  # the EPS breakdown is extra: the bridge works without it
     return out
 
 
 def search_filing(ctx: Context, company_id: str, query: str, k: int = 5) -> dict:
-    """그 회사 문서들에서 문장 근거를 찾는다 (MD&A의 경영진 설명 등). 숫자는 get_metrics 쪽이 정확하다."""
+    """Find sentence evidence in the company's documents (management's explanation in MD&A, etc.). get_metrics is more accurate for numbers."""
     check_company(ctx, company_id)
     if ctx.search is None:
         raise ToolError("search is not available")
@@ -312,9 +312,9 @@ def search_filing(ctx: Context, company_id: str, query: str, k: int = 5) -> dict
                          "heading": h.get("heading"), "text": h["text"][:SEARCH_TEXT_CHARS]} for h in hits]}
 
 
-# --- LLM에게 보여 줄 스키마 -----------------------------------------------------------------------
-# 손으로 쓴다: OpenAI strict 모드는 모든 속성이 required이고 additionalProperties가 false여야 한다.
-# 선택 입력은 null을 허용하는 타입으로 ("type": ["integer", "null"]).
+# --- Schema shown to the LLM -----------------------------------------------------------------------
+# Written by hand: OpenAI strict mode needs every property required and additionalProperties false.
+# Optional inputs use a nullable type ("type": ["integer", "null"]).
 
 def _metric_list() -> dict:
     return {"type": "array", "items": {"type": "string", "enum": list(DEFINITIONS)},
@@ -379,7 +379,7 @@ SPECS = {
 
 
 def tool_schemas(ctx: Context) -> list[dict]:
-    """OpenAI Responses API의 tools 인자. 회사 id 열거형은 지금 등록된 회사로 매번 만든다."""
+    """The tools argument for the OpenAI Responses API. The company id enum is rebuilt from the registered companies each time."""
     ids = ctx.company_ids()
     tools = []
     for name, (description, schema, _) in SPECS.items():
@@ -391,7 +391,7 @@ def tool_schemas(ctx: Context) -> list[dict]:
 
 
 def call_tool(ctx: Context, name: str, arguments: str | dict) -> dict:
-    """LLM이 고른 도구를 부른다. 무슨 일이 있어도 dict를 돌려준다 (루프가 멈추지 않게)."""
+    """Call the tool the LLM picked. Always returns a dict, whatever happens (so the loop never stops)."""
     if name not in SPECS:
         return {"error": f"unknown tool '{name}'", "known_tools": list(SPECS)}
     try:

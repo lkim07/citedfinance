@@ -1,4 +1,4 @@
-"""10-Q 업로드 (Phase 10-6a): 표지 읽기, 회계연도 정하기, 겹치지 않는 doc_id, 라벨."""
+"""10-Q upload (Phase 10-6a): reading the cover, deciding the fiscal year, non-colliding doc_ids, labels."""
 
 import pytest
 
@@ -14,7 +14,7 @@ import uploads  # noqa: E402
 from detect import detect_cover, fiscal_year_of  # noqa: E402
 from registry import doc_label  # noqa: E402
 
-# Valero 2026년 3분기 10-Q 표지에서 필요한 줄들 (실제 문서 그대로)
+# The lines needed from the cover of Valero's Q3 2026 10-Q (as in the real document)
 VLO_10Q = """UNITED STATES
 SECURITIES AND EXCHANGE COMMISSION
 FORM 10-Q
@@ -28,7 +28,7 @@ def test_10q_cover():
     c = detect_cover(VLO_10Q)
     assert c["doc_type"] == "10-Q" and c["period_end"] == "2026-09-30"
     assert c["company_name"] == "VALERO ENERGY CORPORATION"
-    assert c["fiscal_year"] is None  # 표지에는 회계연도가 없다
+    assert c["fiscal_year"] is None  # the cover has no fiscal year
 
 
 def test_10k_that_mentions_10q_is_still_a_10k():
@@ -38,11 +38,11 @@ def test_10k_that_mentions_10q_is_still_a_10k():
 
 
 @pytest.mark.parametrize("quarter_end, fiscal_year_end, expected", [
-    ("2026-09-30", "2025-12-31", 2026),  # Valero: 달력과 같은 회계연도
-    ("2026-09-27", "2025-06-29", 2027),  # Lam: 9월은 2027년 6월에 끝나는 회계연도의 1분기
-    ("2027-03-29", "2026-06-28", 2027),  # Lam 3분기
-    ("2026-07-26", "2025-10-26", 2026),  # AMAT: 7월은 10월에 끝나는 FY2026
-    ("2026-09-30", None, 2026),  # 10-K가 아직 없다: 달력 연도
+    ("2026-09-30", "2025-12-31", 2026),  # Valero: fiscal year matches the calendar
+    ("2026-09-27", "2025-06-29", 2027),  # Lam: September is Q1 of the fiscal year ending June 2027
+    ("2027-03-29", "2026-06-28", 2027),  # Lam Q3
+    ("2026-07-26", "2025-10-26", 2026),  # AMAT: July is in FY2026, ending in October
+    ("2026-09-30", None, 2026),  # no 10-K yet: calendar year
 ])
 def test_fiscal_year_of(quarter_end, fiscal_year_end, expected):
     assert fiscal_year_of(quarter_end, fiscal_year_end) == expected
@@ -81,7 +81,7 @@ def client(tmp_path, monkeypatch):
     app.dependency_overrides[auth_api.current_user] = lambda: {"id": 1, "is_admin": False}
     c = TestClient(app)
     conn = store.connect()
-    # 폴더는 이 사용자의 것으로 바로 넣는다 (화면에서 만들면 id 앞에 'u1-'이 붙는다)
+    # Put the folder in directly as this user's (created from the screen, the id would get a 'u1-' prefix)
     store.add_company(conn, "vlo", "Valero Energy", "VLO", owner_id=1)
     store.add_company(conn, "lrcx", "Lam Research", "LRCX", owner_id=1)
     store.add_document(conn, {"doc_id": "vlo-10k-fy2025", "company_id": "vlo", "doc_type": "10-K", "fiscal_year": 2025,
@@ -112,7 +112,7 @@ def test_fiscal_year_comes_from_the_companys_10k(client):
     lam = VLO_10Q.replace("September 30, 2026", "September 27, 2026").replace("VALERO ENERGY", "LAM RESEARCH")
     r = upload(client, pdf(lam), "lrcx")
     assert r.status_code == 202
-    assert r.json()["document"]["fiscal_year"] == 2027  # Lam의 회계연도는 6월에 끝난다
+    assert r.json()["document"]["fiscal_year"] == 2027  # Lam's fiscal year ends in June
 
 
 def test_amended_10q_is_not_supported(client):

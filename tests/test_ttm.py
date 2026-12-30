@@ -1,7 +1,7 @@
-"""TTM (Phase 10-6): 10-K 1년치 + 10-Q 올해 누적 - 10-Q 작년 누적. 숫자는 Valero의 진짜 추출 결과.
+"""TTM (Phase 10-6): 10-K full year + 10-Q this year-to-date - 10-Q last year-to-date. Numbers are real extraction results from Valero.
 
-손으로 계산한 정답 (백만 달러): 매출 122,687 + 122,955 - 92,315 = 153,327
-                                주주 몫 순이익 2,348 + 11,811 - 1,214 = 12,945 (순이익률 8.4%, FY2025는 1.9%)
+Answers computed by hand (millions of dollars): revenue 122,687 + 122,955 - 92,315 = 153,327
+                                Net income attributable to shareholders 2,348 + 11,811 - 1,214 = 12,945 (net margin 8.4%; FY2025 was 1.9%)
 """
 
 import sys
@@ -47,14 +47,14 @@ def test_ttm_totals(facts):
     assert v["net_revenue"]["value"] == 153327
     assert v["net_income_attributable"]["value"] == 12945
     assert v["eps_diluted"]["value"] == pytest.approx(7.57 + 40.29 - 3.89) and "approximation" in v["eps_diluted"]["note"]
-    assert v["shares_diluted"]["value"] == 285  # 더하지 않는다: 가장 최근 분기
+    assert v["shares_diluted"]["value"] == 285  # not added: the latest quarter
     assert v["net_revenue"]["period_end"] == "2026-09-30" and v["net_revenue"]["months"] == 12
     assert [(s["doc_id"], s["months"]) for s in v["net_revenue"]["sources"]] == [
         ("vlo-10k-fy2025", 12), (q10.DOC, 9), (q10.DOC, 9)]
     cf = by(t["facts"], "cash_flow")
     assert cf["operating_cash_flow"]["value"] == 5826 + 13902 - 3769
     assert cf["capital_expenditures"]["value"] == -869
-    assert "cost_component_1" not in v  # 세부 항목은 계산하지 않는다 (재분류 위험)
+    assert "cost_component_1" not in v  # detail items are not computed (reclassification risk)
 
 
 def test_needs_the_previous_fiscal_years_10k(facts):
@@ -63,7 +63,7 @@ def test_needs_the_previous_fiscal_years_10k(facts):
 
 
 def test_inconsistent_inputs_are_refused(facts):
-    """작년 숫자가 재분류됐거나 잘못 읽혔다면: TTM끼리의 검산이 깨진다 -> TTM을 쓰지 않는다."""
+    """If last year's numbers were reclassified or misread, the checks among TTMs break -> TTM is not used."""
     tampered = [{**f, "value": f["value"] + 50} if f["item"] == "tax_provision" and f["period"] == 2025
                 and f["months"] == 9 else f for f in facts[q10.DOC]]
     t = build_ttm(facts["vlo-10k-fy2025"], ANNUAL, tampered, QUARTER)
@@ -79,7 +79,7 @@ def test_ttm_metrics(facts):
 
 @pytest.fixture
 def ctx(facts):
-    lam_facts = test_tools.DOCS  # Lam 10-K는 test_tools의 진짜 추출을 쓴다
+    lam_facts = test_tools.DOCS  # the Lam 10-K uses test_tools' real extraction
     import test_extract_lam as lam
     cf = [{**lam.chunk(i, t, page=pg), "heading": "(in thousands)"}
           for i, t, pg in [(178, lam.C178, 41), (179, lam.C179, 41), (180, lam.C180, 42)]]
@@ -100,7 +100,7 @@ def test_auto_uses_ttm_when_available(ctx):
     m = names(out)
     assert m["net_margin"]["value"] == 8.4
     assert {(s["chunk_id"].split(":")[0], s["months"]) for s in m["net_margin"]["sources"]} == {
-        ("vlo-10k-fy2025", 12), (q10.DOC, 9)}  # 계산 재료가 두 문서에서 온다
+        ("vlo-10k-fy2025", 12), (q10.DOC, 9)}  # the inputs come from two documents
     assert m["revenue_growth"]["reason"] == "not_available"
 
 

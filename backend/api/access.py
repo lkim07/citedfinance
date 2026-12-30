@@ -1,17 +1,17 @@
-"""누가 어느 폴더를 볼 수 있고 바꿀 수 있나 (Phase 11-3 step 3, docs/design/auth.md).
+"""Who can see and change which folder (Phase 11-3 step 3, docs/design/auth.md).
 
-모든 엔드포인트가 이 모듈 하나로 검사한다: 규칙이 여러 곳에 흩어지면 하나를 빠뜨린 곳이 구멍이 된다.
+Every endpoint checks through this one module: when rules are scattered, the one place that forgets becomes the hole.
 
-    폴더                  owner_id    보기             바꾸기 (업로드, 이름, 지우기, 옮기기, 다시 처리)
-    샘플 원본             NULL        로그인한 누구나   관리자만
-    사용자 폴더           그 사용자    그 사용자         그 사용자
+    Folder                owner_id    View              Change (upload, rename, delete, move, reprocess)
+    Sample original       NULL        anyone signed in  admins only
+    User folder           that user   that user         that user
 
-샘플 원본은 사용자마다 자기 복사본으로 받는다 (samples.py, decision 060). 같은 회사가 두 번 보이지 않게
-목록(폴더, 문서)에서는 원본을 관리자에게만 보여 준다 (listed). 읽기 권한은 그대로다: 공개 공시라 비밀이 아니고,
-id로 직접 열던 링크와 테스트가 깨지지 않는다.
+Each user gets their own copy of the sample originals (samples.py, decision 060). So the same company does not appear twice,
+lists (folders, documents) show originals to admins only (listed). Read access stays: public filings are not secret,
+and links and tests that open them by id keep working.
 
-남의 폴더는 403이 아니라 404: "있지만 못 본다"를 알려 주면 폴더 id를 떠볼 수 있다.
-관리자도 남의 비공개 폴더는 볼 수 없다 (운영자일 뿐, 사용자의 문서를 읽을 이유가 없다).
+Another user's folder answers 404, not 403: saying "it exists but you can't see it" lets people probe folder ids.
+Admins cannot see other users' private folders either (they are operators, with no reason to read users' documents).
 """
 
 from fastapi import HTTPException
@@ -24,7 +24,7 @@ def can_read(company: dict, user: dict) -> bool:
 
 
 def listed(company: dict, user: dict) -> bool:
-    """목록에 보일 폴더: 읽을 수 있고, 샘플 원본이면 관리자일 때만 (일반 사용자는 자기 복사본을 본다)."""
+    """Folders to list: readable, and sample originals only for admins (regular users see their own copies)."""
     return can_read(company, user) and (company.get("owner_id") is not None or bool(user.get("is_admin")))
 
 
@@ -50,7 +50,7 @@ def document_for(conn, user: dict, doc_id: str, write: bool = False) -> dict:
     try:
         company_for(conn, user, doc["company_id"], write)
     except HTTPException as e:
-        if e.status_code == 404:  # 문서 id로 물었으면 문서가 없다고 답한다 (폴더 이름을 알려 주지 않는다)
+        if e.status_code == 404:  # asked by document id: answer that the document does not exist (do not reveal the folder name)
             raise HTTPException(404, f"unknown document: {doc_id}") from e
         raise
     return doc
@@ -61,5 +61,5 @@ def readable_company_ids(conn, user: dict) -> set[str]:
 
 
 def describe(company: dict, user: dict) -> dict:
-    """화면용: 샘플 원본인지, 이 사용자가 바꿀 수 있는지. 복사본은 sample_of에 원본 폴더가 있다."""
+    """For the screen: whether this is a sample original and whether this user can change it. A copy has its original folder in sample_of."""
     return {**company, "shared": company.get("owner_id") is None, "read_only": not can_write(company, user)}

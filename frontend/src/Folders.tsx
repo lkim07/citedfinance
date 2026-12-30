@@ -1,11 +1,11 @@
-// 왼쪽 사이드바: 회사 폴더, 그 폴더의 문서와 처리 상태, PDF 올리기.
-// 상태는 서버(DB)가 진짜다. 이 컴포넌트는 부모(App)가 폴링해서 내려 준 목록을 그리기만 한다:
-// 다른 폴더로 옮겨도 폴링은 App에서 계속된다 (9-5 확인 질문 1).
+// Left sidebar: company folders, their documents and processing status, PDF uploads.
+// The server (DB) holds the true state. This component only draws the list the parent (App) polls and passes down:
+// polling continues in App even when switching folders (9-5 check question 1).
 //
-// 이름 바꾸기: 폴더는 이름과 티커만 (company_id는 청크와 필터의 열쇠라 그대로), 문서는 표시 이름만
-// (인용 라벨 'FY2025 10-K'는 그대로). 지우기: 사용자가 올린 문서와 빈 폴더만, 한 번 더 묻고.
-// 옮기기: 잘못된 폴더에 올린 문서를 다른 폴더로 (서버가 새 폴더에서 다시 처리한다, 파싱 비용 없음).
-// 공유 샘플(Phase 11-3): 누구나 보지만 바꾸는 버튼은 감춘다 (서버도 403으로 막는다). 관리자는 폴더를 샘플로 공유한다.
+// Rename: folders change only name and ticker (company_id is the key in chunks and filters, so it stays); documents only their display name
+// (the citation label 'FY2025 10-K' stays). Delete: only documents the user uploaded and empty folders, after asking again.
+// Move: a document uploaded to the wrong folder goes to another folder (the server reprocesses it there, no parsing cost).
+// Shared samples (Phase 11-3): visible to all, but the change buttons are hidden (the server also blocks with 403). Admins share folders as samples.
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { Company, Doc, UploadResult } from "./api";
@@ -21,12 +21,12 @@ type Props = {
   collapsed: boolean;
   onToggle: () => void;
   onSelect: (companyId: string) => void;
-  onChanged: (companyId: string) => void; // 업로드, 다시 시도, 수정 뒤: 부모가 목록을 다시 받는다
+  onChanged: (companyId: string) => void; // after upload, retry or correction: the parent fetches the list again
   onCreated: (company: Company) => void;
   onDeleted: (companyId: string) => void;
-  movingTo: Record<string, string>; // 옛 doc_id -> 옮겨 가는 폴더 이름
-  isAdmin: boolean; // 관리자: '샘플로 공유' 메뉴가 보인다
-  onOpen: (doc: Doc) => void; // 문서 이름을 누르면 오른쪽에 PDF를 연다 (피드백 3.2)
+  movingTo: Record<string, string>; // old doc_id -> name of the destination folder
+  isAdmin: boolean; // admins see the 'share as sample' menu
+  onOpen: (doc: Doc) => void; // clicking a document name opens its PDF on the right (feedback 3.2)
 };
 
 const STEP_TEXT: Record<string, string> = {
@@ -35,11 +35,11 @@ const STEP_TEXT: Record<string, string> = {
   deleting: "Deleting…",
 };
 
-/** 'Lam Research' + 'LRCX' -> 'lrcx'. 서버 규칙: 소문자, 숫자, -. 서버가 앞에 'u{사용자}-'를 붙이므로 24자까지 */
+/** 'Lam Research' + 'LRCX' -> 'lrcx'. Server rule: lowercase, digits, -. The server prefixes 'u{user}-', so up to 24 characters */
 const slug = (name: string, ticker: string) =>
   (ticker || name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
 
-/** 한 번에 하나만 편집한다: 무엇을 편집 중인지 */
+/** Edit one thing at a time: what is being edited */
 type Editing =
   | { kind: "new-folder" }
   | { kind: "folder"; id: string }
@@ -57,12 +57,12 @@ const coverName = (warning?: string | null) => (warning ? COVER_SAYS.exec(warnin
 export function Folders(props: Props) {
   const { companies, companyId, docs, collapsed, onToggle, onSelect, onChanged, onCreated, onDeleted, movingTo, isAdmin,
     onOpen } = props;
-  const [menu, setMenu] = useState<string | null>(null); // ⋯ 메뉴가 열린 폴더
+  const [menu, setMenu] = useState<string | null>(null); // the folder whose ⋯ menu is open
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menu) return;
-    // 메뉴 밖을 누르거나 Esc를 누르면 닫는다
+    // Close on a click outside the menu or on Esc
     const close = (e: MouseEvent | KeyboardEvent) => {
       if (e instanceof KeyboardEvent ? e.key === "Escape" : !menuRef.current?.contains(e.target as Node)) setMenu(null);
     };
@@ -74,12 +74,12 @@ export function Folders(props: Props) {
     };
   }, [menu]);
   const [editing, setEditing] = useState<Editing>(null);
-  const [text, setText] = useState(""); // 편집 칸 1 (이름, 연도)
-  const [text2, setText2] = useState(""); // 편집 칸 2 (티커)
+  const [text, setText] = useState(""); // edit box 1 (name, year)
+  const [text2, setText2] = useState(""); // edit box 2 (ticker)
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [needYear, setNeedYear] = useState<File | null>(null); // 표지에서 연도를 못 읽은 파일
+  const [needYear, setNeedYear] = useState<File | null>(null); // a file whose year could not be read from the cover
   const [dragOver, setDragOver] = useState(false);
 
   const edit = (next: Editing, first = "", second = "") => {
@@ -117,16 +117,16 @@ export function Folders(props: Props) {
         onChanged(companyId);
       } catch (e) {
         if (e instanceof ApiError && e.status === 422) {
-          setNeedYear(file); // 표지에서 회계연도를 못 읽었다: 사용자에게 묻는다
-          throw new Error(`${e.message} Enter it below.`, { cause: e }); // 서버가 프록시인지 아닌지에 맞춰 설명한다
+          setNeedYear(file); // the fiscal year could not be read from the cover: ask the user
+          throw new Error(`${e.message} Enter it below.`, { cause: e }); // the server words it according to whether it is a proxy
         }
         throw e;
       }
     });
 
   const current = companies.find((c) => c.company_id === companyId);
-  const readOnly = !!current?.read_only; // 공유 샘플을 보는 일반 사용자
-  const writable = companies.filter((c) => !c.read_only && !c.deleting); // 옮길 수 있는 곳
+  const readOnly = !!current?.read_only; // a regular user viewing a shared sample
+  const writable = companies.filter((c) => !c.read_only && !c.deleting); // valid move destinations
 
   if (collapsed) {
     return (
@@ -136,11 +136,11 @@ export function Folders(props: Props) {
     );
   }
 
-  // 끌어다 놓기: 사이드바 어디에 놓아도 지금 고른 폴더로 올라간다
+  // Drag and drop: dropping anywhere on the sidebar uploads to the selected folder
   const dropProps = {
     onDragOver: (e: DragEvent) => {
       if (!companyId || readOnly || !e.dataTransfer.types.includes("Files")) return;
-      e.preventDefault(); // 이걸 안 하면 브라우저가 PDF를 새 탭으로 열어 버린다
+      e.preventDefault(); // without this the browser opens the PDF in a new tab
       setDragOver(true);
     },
     onDragLeave: (e: DragEvent) => {
@@ -273,7 +273,7 @@ export function Folders(props: Props) {
               onClick={() => run(async () => {
                 const { restored } = await restoreSamples();
                 setMessage(restored.length ? `Restored ${restored.length} sample filing(s).` : "All samples are already here.");
-                if (companyId) onChanged(companyId); else onDeleted(""); // 폴더 목록을 다시 받는다
+                if (companyId) onChanged(companyId); else onDeleted(""); // fetch the folder list again
               })}>Restore samples</button>
           )}
         </div>
@@ -288,7 +288,7 @@ export function Folders(props: Props) {
           <ul className="doc-list">
             {docs.map((d) => {
               const step = STEPS.indexOf(d.status as (typeof STEPS)[number]);
-              // 단계 안의 진행률 (decision 063): 인덱싱이 가장 오래 걸려서, 단계 이름만으로는 멈춘 것처럼 보였다
+              // Progress within a step (decision 063): indexing takes longest, and the step name alone made it look stuck
               const part = d.progress_total ? Math.min(d.progress_done ?? 0, d.progress_total) / d.progress_total : 0;
               const count = d.progress_total ? ` · ${d.progress_done ?? 0}/${d.progress_total} passages` : "";
               const mine = editing && "id" in editing && editing.id === d.doc_id ? editing.kind : null;
@@ -319,8 +319,8 @@ export function Folders(props: Props) {
                   {isWorking(d) && d.status !== "deleting" && <progress max={STEPS.length - 1} value={step + part} />}
                   {d.warning && <p className="warn">⚠ {d.warning}</p>}
                   {coverName(d.warning) && current && !current.read_only && (
-                    // 폴더 이름(브랜드 'Google')과 표지 이름('Alphabet Inc.')이 다를 때: 한 번에 맞춘다 (decision 061).
-                    // 서버가 이름을 바꾸면서 이 폴더 문서들의 경고를 다시 판단해 지운다
+                    // When the folder name (the brand 'Google') and the cover name ('Alphabet Inc.') differ: fix it in one click (decision 061).
+                    // The server re-judges and clears this folder's documents' warnings while renaming
                     <button type="button" className="link" disabled={busy}
                       onClick={() => run(async () => {
                         await renameCompany(current.company_id, coverName(d.warning)!, current.ticker ?? "");
@@ -376,7 +376,7 @@ export function Folders(props: Props) {
                   )}
 
                   {!readOnly && isWorking(d) && canDelete(d) && mine !== "delete-doc" && (
-                    // 처리 중: 지금 단계가 끝나면 멈추고 지운다 (LlamaParse 요청이 이미 나갔다면 그 비용은 나간다)
+                    // Processing: stop and delete when the current step finishes (if a LlamaParse request already went out, that cost is spent)
                     <div className="doc-actions">
                       <button type="button" className="link small danger" onClick={() => edit({ kind: "delete-doc", id: d.doc_id })}>
                         Cancel upload
@@ -395,7 +395,7 @@ export function Folders(props: Props) {
                         <button type="button" className="link small" onClick={() => setEditing(null)}>Cancel</button>
                       ) : (
                         <>
-                          {/* failed: 다시 시도. ready: 처리 규칙(추출 등)이 바뀐 뒤 다시 처리. 파싱은 캐시라 비용이 없다 */}
+                          {/* failed: retry. ready: reprocess after processing rules (extraction, etc.) change. Parsing is cached, so it costs nothing */}
                           <button type="button" className="link small" disabled={busy}
                                   title={d.status === "failed" ? "Process this document again"
                                     : "Process again with the current rules (no new parsing cost)"}
@@ -429,7 +429,7 @@ export function Folders(props: Props) {
             <input type="file" accept="application/pdf" disabled={busy} hidden
                    onChange={(e) => {
                      const file = e.target.files?.[0];
-                     e.target.value = ""; // 같은 파일을 다시 골라도 onChange가 오게
+                     e.target.value = ""; // so onChange fires even when the same file is picked again
                      if (file) upload(file);
                    }} />
           </label>}

@@ -3,7 +3,7 @@
 Usage:
     uv run --project backend --env-file .env python evals/eval_answer.py --note "baseline prompt"
     ... --k 10 --route rule --decompose --note "bridge"      # decision 024
-    ... --only q01 q42                                         # 몇 문항만 (빠르고 싸게 확인)
+    ... --only q01 q42                                         # a few questions only (quick and cheap check)
 
 Metrics:
 - status ok:      unanswerable -> no_evidence; every other question -> answered or partial
@@ -54,7 +54,7 @@ def main(args) -> None:
         golden = [q for q in golden if q["id"] in set(args.only)]
     registry = load_docs(args.company)
     if missing := missing_docs(milvus, args.collection, registry):
-        # 라우터가 이 문서를 고르면 컨텍스트가 비고, 답은 "근거 없음"이 된다: 조용히 틀리지 말고 멈춘다
+        # If the router picks this document the context is empty and the answer becomes "no evidence": stop instead of failing silently
         raise SystemExit(f"collection '{args.collection}' has no chunks for: {', '.join(missing)}. "
                          f"Use a collection that indexes every document in data/sources.json.")
 
@@ -70,28 +70,28 @@ def main(args) -> None:
         number_problems = ungrounded_numbers(answer, sources)
         numbers_ok += not number_problems
 
-        # 1) status: 답이 없는 질문은 no_evidence, 나머지는 answered 또는 partial이어야 한다
+        # 1) status: unanswerable questions must be no_evidence; the rest answered or partial
         expected_none = q["type"] == "unanswerable"
         if expected_none:
-            ok = answer.status != "answered"  # 없다고 하거나, 관련 사실만 주고 없는 부분을 밝히면 통과 (decision 015)
+            ok = answer.status != "answered"  # passes if it says there is none, or gives related facts and states what is missing (decision 015)
         else:
             ok = answer.status != "no_evidence"
         status_ok += ok
 
-        # 2) 인용 형식
+        # 2) Citation format
         valid += not problems
 
-        # 3) 실제로 인용한 청크 안에 golden 인용문이 들어 있나
+        # 3) Is the golden quote inside the chunks actually cited
         cited = {cid for s in answer.sentences for cid in s.citations}
-        # 브리지를 인용했으면 브리지가 쓴 손익계산서 청크를 인용한 것으로 본다 (그 행이 하이라이트된다)
+        # Citing the bridge counts as citing the income statement chunks the bridge used (those rows get highlighted)
         cited = expand_citations(cited, sources)
-        # 문서별로 인용한 텍스트를 모은다: 근거는 같은 문서의 청크에서 찾아야 인정한다
+        # Collect cited text per document: evidence counts only if found in chunks of the same document
         cited_text = collections.defaultdict(str)
         for c in chunks:
-            if c["chunk_id"] in cited:  # 계산 출처(브리지)는 chunks에 없어서 여기서 자연히 빠진다
+            if c["chunk_id"] in cited:  # computed sources (the bridge) are not in chunks, so they drop out here naturally
                 cited_text[c["doc_id"]] += " " + norm(c["text"])
         if q["evidence"]:
-            # 원래 인용문이나 alternatives 중 하나라도 인용한 청크 안에 있으면 성공
+            # Success if the original quote or any alternative is inside a cited chunk
             hits = sum(
                 any(norm(opt["quote"]) in cited_text[doc_of(opt)] for opt in [ev, *ev.get("alternatives", [])])
                 for ev in q["evidence"]
@@ -118,7 +118,7 @@ def main(args) -> None:
             "retrieved": [c["chunk_id"] for c in chunks],
             "problems": problems,
             "number_problems": number_problems,
-            # 판정관이 계산 출처를 읽을 수 있게 텍스트를 같이 저장한다 (청크 파일에는 없다)
+            # Save the text too so the judge can read computed sources (they are not in the chunk files)
             "computed": {computed["chunk_id"]: computed["text"]} if computed else {},
         })
 

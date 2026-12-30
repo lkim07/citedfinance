@@ -39,12 +39,12 @@ GOLDEN = Path("evals/golden.jsonl")
 
 
 def golden_path(company: str) -> Path:
-    """회사마다 골든 파일이 따로 있다. AMAT는 처음부터 쓰던 golden.jsonl."""
+    """Each company has its own golden file. AMAT uses golden.jsonl, the one used from the start."""
     return GOLDEN if company == "amat" else Path(f"evals/golden_{company}.jsonl")
 FIELDS = ["page", "heading", "locations", "doc_id", "doc_label"]
-LLM = {"client": None, "model": None}  # --route cascade|llm 일 때만 채운다
+LLM = {"client": None, "model": None}  # filled only with --route cascade|llm
 RESULTS = Path("evals/results.md")
-DEFAULT_DOC = "amat-10k-fy2025"  # doc이 없는 근거는 첫 문서(FY2025 10-K)의 것이다
+DEFAULT_DOC = "amat-10k-fy2025"  # evidence without doc belongs to the first document (FY2025 10-K)
 
 
 def doc_of(evidence: dict) -> str:
@@ -52,12 +52,12 @@ def doc_of(evidence: dict) -> str:
 
 
 def hit_id(hit: dict) -> str:
-    """검색 결과의 기본 키. pymilvus 버전에 따라 'id' 또는 필드 이름('chunk_id')으로 온다."""
+    """The primary key of a search result. Depending on the pymilvus version it comes as 'id' or the field name ('chunk_id')."""
     return hit.get("id", hit.get("chunk_id"))
 
 
 def chunk_pages(entity: dict) -> set[tuple[str, int]]:
-    """청크가 걸쳐 있는 모든 (문서, 페이지). 문서가 여럿이면 페이지 번호만으로는 구분이 안 된다."""
+    """Every (document, page) a chunk spans. With several documents, the page number alone cannot tell them apart."""
     return {(entity["doc_id"], loc["page"]) for loc in entity["locations"]}
 
 
@@ -65,37 +65,37 @@ def evaluate(args) -> None:
     golden = [json.loads(line) for line in golden_path(args.company).read_text(encoding="utf-8-sig").splitlines() if line.strip()]
     questions = [q for q in golden if q["type"] != "unanswerable"]
 
-    model = load_embedder()  # EMBED_BACKEND: 인덱싱한 백엔드와 같아야 한다
+    model = load_embedder()  # EMBED_BACKEND: must match the backend used for indexing
     client = MilvusClient(DB_PATH)
     if not client.has_collection(args.collection):
         raise SystemExit(f"collection '{args.collection}' not found. available: {client.list_collections()}")
-    client.load_collection(args.collection)  # 새로 연 DB는 released 상태라 먼저 불러온다
+    client.load_collection(args.collection)  # a freshly opened DB is in released state, so load it first
     total = client.get_collection_stats(args.collection)["row_count"]
 
-    # 전체 청크 텍스트: "인용문이 어느 청크에도 없다"(파싱/정규화 문제)와
-    # "있는데 못 찾았다"(검색 문제)를 구분하는 데 쓴다
+    # All chunk text: used to tell "the quote is in no chunk" (a parsing/normalization problem)
+    # from "it is there but was not found" (a retrieval problem)
     all_chunks = client.query(args.collection, filter="", output_fields=["text", "doc_id"], limit=total)
     all_text = {c["chunk_id"]: (c["doc_id"], norm(c["text"])) for c in all_chunks}
 
     texts = [(BGE_PREFIX if args.prefix else "") + q["question"] for q in questions]
     vectors = model.encode(texts, normalize_embeddings=True)
 
-    registry = load_docs(args.company)  # 한 회사씩 평가한다: 라우터는 회사가 섞이면 멈춘다 (decision 036)
-    # 출력용 짧은 이름: 10-K는 "K25", 프록시는 "PX26" (프록시도 fiscal_year가 2025라 연도만으로는 구분이 안 된다)
+    registry = load_docs(args.company)  # evaluate one company at a time: the router stops when companies mix (decision 036)
+    # Short names for output: "K25" for a 10-K, "PX26" for a proxy (proxies also have fiscal_year 2025, so the year alone cannot tell them apart)
     short = {d["doc_id"]: ("PX" + d["doc_id"][-2:] if d["doc_type"] == "DEF 14A" else f"K{d['fiscal_year'] % 100}")
              for d in registry}
     decomposed_ids = set()
-    route_covered, route_extra = 0, 0  # 라우터 정확도: 정답 문서를 다 골랐나, 쓸데없는 문서는 몇 개인가
+    route_covered, route_extra = 0, 0  # router accuracy: did it pick every gold document, and how many needless ones
     page_scores, quote_scores, lines = [], [], []
     for q, vec in zip(questions, vectors):
         docs = question_docs(q, args, registry)
         needed = {doc_of(o) for ev in q["evidence"] for o in [ev, *ev.get("alternatives", [])]}
         if docs:
-            # 근거마다 원래 위치나 대안 중 하나의 문서만 골랐으면 된다
+            # For each piece of evidence, picking the document of the original location or of any alternative is enough
             route_covered += all(any(doc_of(o) in docs for o in [ev, *ev.get("alternatives", [])])
                                  for ev in q["evidence"])
             route_extra += len(set(docs) - needed)
-        # 순위 진단을 위해 상위 k개가 아니라 전체를 순서대로 받아 온다
+        # For rank diagnosis, fetch everything in order rather than just the top k
         hits = client.search(
             args.collection,
             data=[vec.tolist()],
@@ -106,14 +106,14 @@ def evaluate(args) -> None:
         top = hits[: args.k]
         p = plan(q["question"], registry, args.coverage) if args.decompose else None
         if p:
-            # 원인 검색어마다 driver_k개씩 더 찾고, 합쳐서 k개만 남긴다 (k = LLM에 넘길 청크 수)
+            # Search driver_k more for each driver query, merge, and keep only k (k = chunks passed to the LLM)
             driver_vecs = model.encode([d["query"] for d in p["drivers"]], normalize_embeddings=True)
             per_driver = [
                 client.search(args.collection, data=[v.tolist()], limit=args.driver_k,
                               output_fields=FIELDS, filter=search_filter(args, docs))[0]
                 for v in driver_vecs
             ]
-            # 고정석: 브리지 숫자가 나온 청크를 검색 없이 id로 가져온다
+            # Fixed seats: fetch the chunks the bridge numbers came from by id, without search
             fixed = [] if args.no_statement_seat else [
                 {"id": r["chunk_id"], "entity": r}
                 for r in client.get(args.collection, ids=p["statement_chunks"], output_fields=FIELDS)
@@ -127,17 +127,17 @@ def evaluate(args) -> None:
 
         page_hits, quote_hits, details = 0, 0, []
         for ev in q["evidence"]:
-            # 같은 사실이 여러 곳에 있을 수 있다: 원래 위치나 alternatives 중 하나면 된다
+            # The same fact can be in several places: the original location or any alternative is enough
             options = [ev, *ev.get("alternatives", [])]
             page_hits += any((doc_of(opt), opt["page"]) in top_pages for opt in options)
 
-            # 인용문이 같아도 다른 문서의 청크면 인정하지 않는다
+            # Even with the same quote, a chunk from a different document does not count
             owners = {cid for opt in options for cid, (d, t) in all_text.items()
                       if d == doc_of(opt) and norm(opt["quote"]) in t}
             if not owners:
                 details.append(f"    - p{ev['page']} NOT IN INDEX: {ev['quote']!r}")
                 continue
-            # 넘긴 k개 안에 있으면 성공. 표시는 넘긴 목록의 자리, 없으면 원래 질문 검색의 순위
+            # Success if within the k passed. The mark shows the position in the passed list, or the rank in the original question's search if absent
             in_top = [(i + 1, h) for i, h in enumerate(top) if hit_id(h) in owners]
             if in_top:
                 slot, best = in_top[0]
@@ -173,7 +173,7 @@ def evaluate(args) -> None:
         print(f"router: evidence documents covered {route_covered}/{len(questions)}, "
               f"extra documents searched {route_extra} (sum over questions)")
     if args.decompose:
-        # 전체 평균은 분해 대상(몇 개 안 됨)의 변화를 희석한다: 대상만 따로 보여 준다
+        # The overall average dilutes changes in the decomposed questions (only a few): show them separately
         sub = [qs for q, qs in zip(questions, quote_scores) if q["id"] in decomposed_ids]
         if sub:
             print(f"  decomposed subset (n={len(sub)}: {', '.join(sorted(decomposed_ids))}) "
@@ -183,13 +183,13 @@ def evaluate(args) -> None:
 
 
 def question_docs(q: dict, args, registry: list[dict]) -> list[str] | None:
-    """이 질문을 어느 문서에서 찾을지.
+    """Which documents to search for this question.
 
-    --doc   : 모든 질문에 같은 문서 (고정 필터)
-    --route none   : 필터 없음 (모든 문서)
-    --route oracle : 정답 근거가 있는 문서 (라우터가 완벽할 때의 상한선)
-    --route rule   : 질문 텍스트만 보고 규칙으로 고름 (router.py)
-    --route cascade: 규칙이 확신하지 못할 때만 LLM이 문서 종류를 정함 (classify.py, decision 026)
+    --doc   : the same document for every question (fixed filter)
+    --route none   : no filter (all documents)
+    --route oracle : the documents holding the gold evidence (the ceiling with a perfect router)
+    --route rule   : picked by rules from the question text only (router.py)
+    --route cascade: the LLM decides the document type only when the rules are not sure (classify.py, decision 026)
     """
     if args.doc:
         return args.doc
@@ -212,7 +212,7 @@ def search_filter(args, docs: list[str] | None) -> str:
 
 
 def append_result(args, mean_page: float, mean_quote: float, n: int) -> None:
-    """실험 기록: 한 번 돌릴 때마다 표에 한 줄."""
+    """Experiment log: one row in the table per run."""
     if not RESULTS.exists():
         RESULTS.write_text(
             "# Retrieval results\n\n"

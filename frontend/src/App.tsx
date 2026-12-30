@@ -1,14 +1,14 @@
-// 두 탭이 오른쪽 PDF 뷰어 하나를 같이 쓴다.
-// - Dashboard: 지표 카드와 워터폴. 누르면 숫자가 있는 행을 칠한다.
-// - Ask: 질문 -> 답변. 문장이나 출처를 누르면 근거를 칠한다.
-// 두 탭은 숨기기만 하고 없애지 않는다: 탭을 오가도 고른 막대, 질문, 답변이 그대로 남는다.
-// 가운데 경계선은 끌어서(또는 키보드 ←/→) 두 칸의 폭을 바꾼다. 마지막 폭은 브라우저에 기억해 둔다.
+// Both tabs share the single PDF viewer on the right.
+// - Dashboard: metric cards and the waterfall. Clicking highlights the row holding the number.
+// - Ask: question -> answer. Clicking a sentence or source highlights the evidence.
+// Tabs are only hidden, never unmounted: the selected bar, question and answer survive switching tabs.
+// Drag the center divider (or use the ←/→ keys) to resize the two panes. The last width is remembered in the browser.
 //
-// Phase 10-5: Compare 탭. 폴더와 상관없이 여러 회사를 고른다 (답은 하나만 둔다: 폴더마다가 아니다).
+// Phase 10-5: the Compare tab. Picks several companies regardless of folder (it keeps one answer, not one per folder).
 //
-// Phase 9: 왼쪽 끝에 회사 폴더. 화면의 모든 것(문서, 대시보드, 질문)은 "지금 고른 폴더"의 것이다.
-// - 처리 중인 문서의 폴링은 여기(App)에서 한다: 다른 폴더로 옮겨도 계속되고, 끝나면 배지가 바뀐다.
-// - 답변은 폴더마다 따로 둔다: Lam에서 보낸 질문의 답이 AMAT 화면에 뜨지 않고, Lam으로 돌아오면 거기 있다.
+// Phase 9: company folders on the far left. Everything on screen (documents, dashboard, questions) belongs to "the selected folder".
+// - Polling for documents in progress happens here (App): it continues when switching folders, and badges update when done.
+// - Answers are kept per folder: an answer to a question asked in Lam does not show on the AMAT screen, and is there on returning to Lam.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { AnswerPanel } from "./AnswerPanel";
@@ -30,29 +30,29 @@ const EMPTY_COMPARE: CompareState = { answer: null, selected: null, loading: fal
                                       saved: [], savedAt: null };
 type Toast = { id: number; text: string; kind: "ready" | "failed"; companyId: string };
 const TOAST_MS = 8000;
-// saved: 이 폴더의 답변 기록 (서버). savedAt: 지금 보이는 답이 저장된 답이면 그 시각 (Phase 10-7)
+// saved: this folder's answer history (server). savedAt: the time it was saved, if the answer shown is a saved one (Phase 10-7)
 type AskState = { answer: AskResponse | null; selected: string | null; loading: boolean; error: string | null;
                   saved: SavedAnswer[] | null; savedAt: string | null };
 const EMPTY_ASK: AskState = { answer: null, selected: null, loading: false, error: null, saved: null, savedAt: null };
 
-/** 답에서 처음 열 출처: 첫 문장의 첫 출처 (PDF가 없는 registry는 건너뛴다) */
+/** The first source to open from an answer: the first source of the first sentence (skips registry, which has no PDF) */
 function firstSource(answer: { sentences?: { citations?: string[] }[]; sources?: Record<string, Source> }): string | null {
   const sources = answer.sources ?? {};
   return (answer.sentences ?? []).flatMap((s) => s.citations ?? [])
     .find((c) => sources[c] && sources[c].kind !== "registry") ?? null;
 }
-// 저장된 답을 화면이 그릴 수 있나. 모양이 다른 기록 하나가 앱 전체를 흰 화면으로 만들면 안 된다:
-// 그릴 수 없는 기록은 복원하지 않고 건너뛴다 (열려고 누르면 오류 문구만)
+// Can the screen draw a saved answer. One oddly shaped record must not turn the whole app into a white screen:
+// records that cannot be drawn are skipped instead of restored (clicking to open shows only an error message)
 function showable(r: unknown): boolean {
   const a = r as { sentences?: unknown; sources?: unknown } | null;
   return !!a && Array.isArray(a.sentences) && typeof a.sources === "object" && a.sources !== null;
 }
 const POLL_MS = 3000;
-const RETRY_MS = 3000; // 서버에 닿지 않을 때 다시 시도하는 간격
+const RETRY_MS = 3000; // retry interval when the server cannot be reached
 const SPLIT_KEY = "split-left-pct";
 const COMPANY_KEY = "company";
 const TAB_KEY = "tab";
-const SIDE_KEY = "folders-width"; // 사이드바 폭(px). 0이면 접힘
+const SIDE_KEY = "folders-width"; // sidebar width (px). 0 means collapsed
 const SIDE_MIN = 150, SIDE_MAX = 360, SIDE_DEFAULT = 190;
 const clampSide = (v: number) => Math.min(Math.max(v, SIDE_MIN), SIDE_MAX);
 const clamp = (v: number) => Math.min(Math.max(v, 20), 80);
@@ -62,7 +62,7 @@ function savedSplit(): number {
     const v = Number(localStorage.getItem(SPLIT_KEY));
     return v ? clamp(v) : 42;
   } catch {
-    return 42; // 저장소를 못 쓰는 환경에서도 화면은 뜨게
+    return 42; // so the screen still loads where storage is unavailable
   }
 }
 
@@ -74,18 +74,18 @@ function saved(key: string): string | null {
   }
 }
 
-/** user: 로그인한 사용자 (AuthGate가 넘긴다). 로그아웃하면 App이 통째로 사라져서 그 사람의 화면 상태도 같이 사라진다 */
+/** user: the signed-in user (passed by AuthGate). Signing out removes App entirely, and that person's screen state with it */
 export default function App({ user, onSignOut, onUserChange }: {
   user: User;
   onSignOut: () => void;
-  onUserChange: (user: User) => void; // 이름이나 비밀번호를 바꾼 뒤 (Settings)
+  onUserChange: (user: User) => void; // after changing name or password (Settings)
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // 질문, 비교, 업로드 뒤에 사용량을 다시 받는다 (오른쪽 위 '오늘 남은 질문')
-  const refreshMe = () => { getMe().then((u) => u && onUserChange(u)).catch(() => { /* 다음에 */ }); };
+  // Fetch usage again after questions, comparisons and uploads ('questions left today' at top right)
+  const refreshMe = () => { getMe().then((u) => u && onUserChange(u)).catch(() => { /* next time */ }); };
   const q = user.usage?.question;
   const questionsLeft = q && q.limit !== null ? Math.max(0, q.limit - q.used) : null;
-  // 새로고침해도 보던 탭으로 (Phase 10-7). 처음 여는 사람은 대시보드
+  // After a refresh, back to the tab you were on (Phase 10-7). First-time visitors get the dashboard
   const [tab, setTabState] = useState<Tab>(() => {
     const t = saved(TAB_KEY);
     return t === "ask" || t === "compare" || t === "dashboard" ? t : "dashboard";
@@ -95,17 +95,17 @@ export default function App({ user, onSignOut, onUserChange }: {
     try {
       localStorage.setItem(TAB_KEY, t);
     } catch {
-      /* 기억하지 못해도 괜찮다 */
+      /* fine if it cannot be remembered */
     }
   };
   const [companies, setCompanies] = useState<Company[]>([]);
   const [companyId, setCompanyId] = useState<string | null>(() => saved(COMPANY_KEY));
   const [docsByCompany, setDocsByCompany] = useState<Record<string, Doc[]>>({});
-  const [asks, setAsks] = useState<Record<string, AskState>>({}); // 폴더마다 질문과 답변
-  const [dashSources, setDashSources] = useState<Record<string, Source | null>>({}); // 폴더마다 고른 막대
-  // 문서 카드를 눌러 연 PDF (피드백 3.2). 인용이나 막대를 새로 고르면 그쪽이 다시 보인다
+  const [asks, setAsks] = useState<Record<string, AskState>>({}); // question and answer per folder
+  const [dashSources, setDashSources] = useState<Record<string, Source | null>>({}); // selected bar per folder
+  // A PDF opened by clicking a document card (feedback 3.2). Picking a new citation or bar shows that again
   const [opened, setOpened] = useState<Source | null>(null);
-  const [offline, setOffline] = useState(false); // 서버에 닿지 않는다: 스스로 다시 시도하고, 붙으면 사라진다
+  const [offline, setOffline] = useState(false); // the server cannot be reached: it retries by itself and disappears when connected
   const [sideW, setSideW] = useState(() => {
     const v = Number(saved(SIDE_KEY));
     return Number.isFinite(v) && saved(SIDE_KEY) !== null ? (v === 0 ? 0 : clampSide(v)) : SIDE_DEFAULT;
@@ -115,11 +115,11 @@ export default function App({ user, onSignOut, onUserChange }: {
   const [leftPct, setLeftPct] = useState(savedSplit);
   const mainRef = useRef<HTMLElement>(null);
   const dragging = useRef(false);
-  const askSeq = useRef<Record<string, number>>({}); // 폴더마다 마지막으로 보낸 질문 번호
+  const askSeq = useRef<Record<string, number>>({}); // number of the last question sent, per folder
   const [compare, setCompare] = useState<CompareState>(EMPTY_COMPARE);
   const compareAbort = useRef<AbortController | null>(null);
 
-  // ---- 폴더와 문서 목록 ----
+  // ---- Folder and document lists ----
   const refreshCompanies = useCallback(() =>
     listCompanies().then((list) => {
       setCompanies(list);
@@ -127,10 +127,10 @@ export default function App({ user, onSignOut, onUserChange }: {
       return list;
     }), []);
 
-  // 문서가 ready가 되면 대시보드가 새 목록(과 처리 시각)을 받아서 스스로 다시 그린다
+  // When a document becomes ready, the dashboard gets the new list (and processing time) and redraws itself
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
-  const docsRef = useRef(docsByCompany); // 폴링 결과를 "직전 상태"와 비교해서 끝난 문서를 알린다
+  const docsRef = useRef(docsByCompany); // compare polling results with the "previous state" to announce finished documents
   useEffect(() => {
     docsRef.current = docsByCompany;
   }, [docsByCompany]);
@@ -144,7 +144,7 @@ export default function App({ user, onSignOut, onUserChange }: {
   const refreshDocs = useCallback((cid: string) =>
     listCompanyDocs(cid).then((docs) => {
       const before = docsRef.current[cid];
-      if (before) { // 처음 받는 목록은 비교하지 않는다 (새로고침할 때마다 알림이 쏟아지지 않게)
+      if (before) { // do not compare the first list received (so a flood of notices does not come with every refresh)
         for (const d of docs) {
           const old = before.find((b) => b.doc_id === d.doc_id);
           if (old && isWorking(old) && !isWorking(d)) {
@@ -162,22 +162,22 @@ export default function App({ user, onSignOut, onUserChange }: {
   }, [refreshCompanies, refreshDocs]);
 
   useEffect(() => {
-    // 처음 열 때 서버에서 받는다: 새로고침해도 처리 중인 문서를 다시 찾아 폴링을 이어 간다
+    // Fetched from the server on first open: after a refresh, documents in progress are found again and polling continues
     refreshAll().catch(() => setOffline(true));
   }, [refreshAll]);
 
-  // 서버가 아직 안 켜졌거나 재시작 중이면: 사용자가 새로고침할 필요 없이 몇 초마다 다시 붙어 본다
+  // If the server is not up yet or restarting: try to reconnect every few seconds without the user refreshing
   useEffect(() => {
     if (!offline) return;
     const timer = setInterval(() => {
-      refreshAll().then(() => setOffline(false)).catch(() => { /* 아직 안 된다: 다음 차례에 */ });
+      refreshAll().then(() => setOffline(false)).catch(() => { /* not yet: next round */ });
     }, RETRY_MS);
     return () => clearInterval(timer);
   }, [offline, refreshAll]);
 
-  // 처리 중인 문서가 있는 폴더만 몇 초마다 다시 묻는다. 모두 끝나면(ready/failed) 멈춘다.
-  // 옮기는 중: 새 문서(옮겨 간 폴더)가 ready가 되면 워커가 옛 문서를 지운다. 옛 문서 카드에 표시하고,
-  // 옛 문서가 있는 폴더도 함께 폴링해야 사라지는 게 보인다
+  // Re-ask every few seconds only for folders with documents in progress. Stops when all are done (ready/failed).
+  // Moving: when the new document (in the destination folder) becomes ready, the worker deletes the old one. Mark the old document's card,
+  // and poll the old document's folder too so its disappearance shows
   const movingTo: Record<string, string> = {};
   for (const docs of Object.values(docsByCompany)) {
     for (const d of docs) if (d.replaces && isWorking(d)) movingTo[d.replaces] = d.company;
@@ -191,7 +191,7 @@ export default function App({ user, onSignOut, onUserChange }: {
       for (const cid of workingCompanies.split(",")) {
         refreshDocs(cid).catch((e) => {
           if (e instanceof ApiError && e.status === 404) {
-            // 폴더가 지워졌다 (워커가 마지막 문서를 지운 뒤 폴더까지): 서버가 꺼진 게 아니다
+            // The folder was deleted (the worker deleted the last document, then the folder): the server is not down
             setDocsByCompany((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== cid)));
           } else {
             setOffline(true);
@@ -200,7 +200,7 @@ export default function App({ user, onSignOut, onUserChange }: {
       }
       refreshCompanies().catch(() => setOffline(true));
     }, POLL_MS);
-    return () => clearInterval(timer); // 폴링할 폴더가 바뀌거나 화면이 닫히면 멈춘다
+    return () => clearInterval(timer); // stop when the folders to poll change or the screen closes
   }, [workingCompanies, refreshDocs, refreshCompanies]);
 
   const selectCompany = (cid: string) => {
@@ -208,7 +208,7 @@ export default function App({ user, onSignOut, onUserChange }: {
     try {
       localStorage.setItem(COMPANY_KEY, cid);
     } catch {
-      /* 기억하지 못해도 괜찮다 */
+      /* fine if it cannot be remembered */
     }
   };
 
@@ -216,7 +216,7 @@ export default function App({ user, onSignOut, onUserChange }: {
     try {
       localStorage.setItem(SIDE_KEY, String(w));
     } catch {
-      /* 기억하지 못해도 괜찮다 */
+      /* fine if it cannot be remembered */
     }
   };
   const toggleSide = () => {
@@ -226,33 +226,33 @@ export default function App({ user, onSignOut, onUserChange }: {
     saveSide(next);
   };
 
-  // ---- 질문 ----
+  // ---- Questions ----
   const setAsk = (cid: string, change: Partial<AskState>) =>
     setAsks((prev) => ({ ...prev, [cid]: { ...(prev[cid] ?? EMPTY_ASK), ...change } }));
 
   const onAsk = async (question: string) => {
     if (!companyId) return;
-    const cid = companyId; // 보낸 순간의 폴더. 답이 늦게 와도 이 폴더의 칸에 넣는다
+    const cid = companyId; // the folder at the moment of sending. A late answer still goes into this folder's slot
     const seq = (askSeq.current[cid] ?? 0) + 1;
     askSeq.current[cid] = seq;
     setTab("ask");
     setAsk(cid, { loading: true, error: null });
     try {
       const result = await ask(question, cid);
-      if (askSeq.current[cid] !== seq) return; // 같은 폴더에서 그 뒤에 또 물었다: 옛 답은 버린다
-      // 첫 문장의 첫 출처를 바로 연다: 질문하자마자 근거가 보이게
+      if (askSeq.current[cid] !== seq) return; // asked again later in the same folder: drop the old answer
+      // Open the first source of the first sentence right away, so the evidence shows as soon as the question is asked
       setAsk(cid, { answer: result, loading: false, savedAt: null,
                     selected: result.sentences.find((s) => s.citations.length)?.citations[0] ?? null });
-      loadSaved(cid, false); // 방금 저장된 답이 기록 목록에 생긴다
+      loadSaved(cid, false); // the answer just saved appears in the history list
       refreshMe();
     } catch (e) {
       if (askSeq.current[cid] === seq) setAsk(cid, { loading: false, error: e instanceof Error ? e.message : String(e) });
     }
   };
 
-  // ---- 회사 비교: 진행 이벤트를 받는 대로 타임라인에 쌓고, 마지막에 답 하나 ----
+  // ---- Company comparison: stack progress events on the timeline as they arrive, then one answer at the end ----
   const onCompare = async (question: string, companyIds: string[]) => {
-    compareAbort.current?.abort(); // 앞 질문이 아직 돌고 있으면 그만 받는다
+    compareAbort.current?.abort(); // if the previous question is still running, stop receiving it
     const controller = new AbortController();
     compareAbort.current = controller;
     setCompare((prev) => ({ ...EMPTY_COMPARE, saved: prev.saved, loading: true }));
@@ -270,21 +270,21 @@ export default function App({ user, onSignOut, onUserChange }: {
           setCompare((prev) => ({ ...prev, events: [...prev.events, e] }));
         }
       }, controller.signal);
-      // 이벤트 없이 연결이 끝났다 (서버 재시작 등)
+      // The connection ended without an event (server restart, etc.)
       setCompare((prev) => (prev.loading ? { ...prev, loading: false, error: "The connection closed before an answer." } : prev));
     } catch (e) {
-      if (controller.signal.aborted) return; // 사용자가 멈췄다
+      if (controller.signal.aborted) return; // the user stopped it
       setCompare((prev) => ({ ...prev, loading: false, error: e instanceof Error ? e.message : String(e) }));
     }
   };
   const stopCompare = () => {
     compareAbort.current?.abort();
-    // 서버의 에이전트는 이번 단계를 마칠 때까지 돈다: 화면만 기다리기를 멈춘다
+    // The agent on the server runs until it finishes the current step: only the screen stops waiting
     setCompare((prev) => ({ ...prev, loading: false, error: "Stopped." }));
   };
 
-  // ---- 답변 기록 (Phase 10-7): 새로고침해도 마지막 답이 남는다 ----
-  // restore: 이 폴더에 보이는 답이 없으면, 문서가 바뀌지 않은 가장 최근 답을 다시 보여 준다 (LLM 없이)
+  // ---- Answer history (Phase 10-7): the last answer survives a refresh ----
+  // restore: if no answer is shown for this folder, show again the latest answer whose documents have not changed (no LLM)
   const loadSaved = useCallback((cid: string, restore: boolean) => {
     listAnswers("ask", cid).then(async (list) => {
       setAsks((prev) => ({ ...prev, [cid]: { ...(prev[cid] ?? EMPTY_ASK), saved: list } }));
@@ -294,19 +294,19 @@ export default function App({ user, onSignOut, onUserChange }: {
       if (!showable(r.response)) { console.warn("saved answer cannot be shown:", latest.id, r.response); return; }
       setAsks((prev) => {
         const cur = prev[cid] ?? EMPTY_ASK;
-        if (cur.answer || cur.loading) return prev; // 그사이 사용자가 물었다
+        if (cur.answer || cur.loading) return prev; // the user asked something meanwhile
         return { ...prev, [cid]: { ...cur, answer: r.response, selected: firstSource(r.response), savedAt: r.created_at } };
       });
-    }).catch(() => { /* 기록을 못 읽어도 질문은 된다 */ });
+    }).catch(() => { /* questions still work without history */ });
   }, []);
 
   useEffect(() => {
     if (companyId && !asks[companyId]?.saved) loadSaved(companyId, true);
   }, [companyId, asks, loadSaved]);
 
-  // 기록 지우기: 지운 뒤 목록을 서버에서 다시 받는다. 지금 화면에 보이는 답은 그대로 둔다
+  // Deleting history: fetch the list from the server again afterwards. The answer currently on screen stays
   const removeSaved = (ids: number[], reload: () => void) => {
-    Promise.all(ids.map((id) => deleteAnswer(id).catch(() => { /* 이미 없으면 그만 */ }))).finally(reload);
+    Promise.all(ids.map((id) => deleteAnswer(id).catch(() => { /* already gone: fine */ }))).finally(reload);
   };
 
   const openSaved = async (cid: string, id: number) => {
@@ -328,7 +328,7 @@ export default function App({ user, onSignOut, onUserChange }: {
       if (!showable(r.response)) { console.warn("saved comparison cannot be shown:", latest.id, r.response); return; }
       setCompare((prev) => (prev.answer || prev.loading ? prev
         : { ...prev, answer: r.response, selected: firstSource(r.response), savedAt: r.created_at }));
-    }).catch(() => { /* 기록을 못 읽어도 비교는 된다 */ });
+    }).catch(() => { /* comparisons still work without history */ });
   }, []);
 
   useEffect(() => {
@@ -350,7 +350,7 @@ export default function App({ user, onSignOut, onUserChange }: {
     try {
       localStorage.setItem(SPLIT_KEY, String(pct));
     } catch {
-      /* 기억하지 못해도 괜찮다 */
+      /* fine if it cannot be remembered */
     }
   };
   const onPointerMove = (e: ReactPointerEvent) => {
@@ -370,7 +370,7 @@ export default function App({ user, onSignOut, onUserChange }: {
   const compareSource = compare.answer && compare.selected ? (compare.answer.sources[compare.selected] ?? null) : null;
   const tabSource = tab === "ask" ? askSource : tab === "compare" ? compareSource : dashSource;
   const source = opened ?? tabSource;
-  useEffect(() => setOpened(null), [tabSource, tab, companyId]); // 새로 고른 근거가 이긴다
+  useEffect(() => setOpened(null), [tabSource, tab, companyId]); // newly picked evidence wins
   const docs = (companyId && docsByCompany[companyId]) || [];
   const companyName = companies.find((c) => c.company_id === companyId)?.name ?? "";
 
@@ -400,14 +400,14 @@ export default function App({ user, onSignOut, onUserChange }: {
       {offline && <p className="offline">Cannot reach the API server. Retrying every few seconds…</p>}
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
-          // 누르면 그 폴더로 간다. 몇 초 뒤 저절로 사라진다
+          // Clicking goes to that folder. Disappears by itself after a few seconds
           <button key={t.id} type="button" className={`toast ${t.kind}`}
                   onClick={() => { selectCompany(t.companyId); setToasts((prev) => prev.filter((x) => x.id !== t.id)); }}>
             {t.kind === "ready" ? "✓ " : "✕ "}{t.text}
           </button>
         ))}
       </div>
-      {/* 접으면 경계선 칸 자체를 뺀다. hidden으로 숨기면 그 칸이 비어서 main이 폭 0인 칸으로 밀려난다 */}
+      {/* When collapsed, drop the divider column itself. Hiding it with hidden leaves the column empty and pushes main into a zero-width column */}
       <div className="body" style={{ gridTemplateColumns: sideW ? `${sideW}px 6px 1fr` : "28px 1fr" }}>
       <Folders companies={companies} companyId={companyId} docs={docs} collapsed={!sideW} onToggle={toggleSide}
                onSelect={selectCompany}
@@ -478,7 +478,7 @@ export default function App({ user, onSignOut, onUserChange }: {
           tabIndex={0}
           onPointerDown={(e) => {
             dragging.current = true;
-            e.currentTarget.setPointerCapture(e.pointerId); // 마우스가 선 밖으로 나가도 계속 끌린다
+            e.currentTarget.setPointerCapture(e.pointerId); // keeps dragging even if the mouse leaves the line
           }}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}

@@ -27,17 +27,17 @@ def unpack(archive: Path, target: Path) -> int:
         raise SystemExit(f"{target} is not empty: restore into an empty folder")
     with tarfile.open(archive) as tar:
         members = tar.getmembers()
-        for m in members:  # 압축 안의 경로가 폴더 밖('../../')을 가리키면 거절한다
+        for m in members:  # reject archive paths that point outside the folder ('../../')
             if m.name.startswith(("/", "\\")) or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
                 raise SystemExit(f"unsafe path in archive: {m.name}")
-        tar.extractall(target, filter="data")  # 파이썬의 안전 필터도 함께 (링크, 권한 등)
+        tar.extractall(target, filter="data")  # plus Python's safety filter (links, permissions, etc.)
     return len(members)
 
 
 def rebuild_index(milvus, embedder, collection: str, parser: str = "llamaparse", log=lambda msg: None) -> dict[str, int]:
-    """처리를 마친 문서마다 청크를 다시 임베딩해서 넣는다. {doc_id: 청크 수}. 청크 파일이 없으면 0 (다시 처리 필요).
+    """Re-embed and insert the chunks of every processed document. {doc_id: chunk count}. 0 if the chunk file is missing (needs reprocessing).
 
-    임베딩은 CPU에서 돌아서 문서 하나에 수십 초~몇 분 걸린다: 문서마다 시작과 끝을 알린다 (멈춘 것처럼 보이지 않게)."""
+    Embedding runs on CPU and takes tens of seconds to minutes per document: report start and end for each (so it does not look stuck)."""
     import time
 
     import extract
@@ -69,7 +69,7 @@ def main(argv=None) -> None:
 
     n = unpack(args.archive, args.to)
     print(f"unpacked {n} entries into {args.to}", flush=True)
-    # 경로는 paths.py가 import될 때 정한다: 복원한 폴더를 보게 한 뒤에 모듈을 부른다
+    # Paths are decided when paths.py is imported: import the modules only after pointing at the restored folder
     os.environ["DATA_DIR"] = str(args.to)
     for key in ("APP_DB", "NUMBERS_DB", "MILVUS_URI"):
         os.environ.pop(key, None)

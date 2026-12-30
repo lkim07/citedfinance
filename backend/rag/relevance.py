@@ -18,29 +18,29 @@ import os
 
 from filters import build_filter
 
-# evals/eval_relevance.py로 잰 값 (2026-12-15, decision 055).
-# 1차: 골든 질문 90개(최저 0.687) vs 엉뚱한 질문 20개(최고 0.642) -> 겹치지 않아 보였다.
-# 2차: 사용자처럼 짧게 친 질문 18개를 더하자 겹쳤다 ("Who are the biggest customers?" 0.592, "EPS" 0.635).
-# 길고 구체적인 골든 질문만으로 잰 첫 결과는 실제 입력을 대표하지 못했다.
-# 0.55: 진짜 질문 108개 중 막는 것 0, 엉뚱한 질문 20개 중 11개를 막는다. 진짜 질문을 막는 쪽이 더 비싼 실수다
-# (통과한 질문도 LLM은 문서로만 답하고, 한도 안에서만 비용이 든다). 0 = 꺼짐
+# Measured with evals/eval_relevance.py (2026-12-15, decision 055).
+# Round 1: 90 golden questions (min 0.687) vs 20 off-topic questions (max 0.642) -> they seemed not to overlap.
+# Round 2: adding 18 short user-style questions made them overlap ("Who are the biggest customers?" 0.592, "EPS" 0.635).
+# The first result, measured only on long, specific golden questions, did not represent real input.
+# 0.55: blocks 0 of 108 real questions and 11 of 20 off-topic ones. Blocking a real question is the costlier mistake
+# (questions that pass are still answered only from documents, and cost only within quota). 0 = off
 RELEVANCE_MIN = float(os.environ.get("RELEVANCE_MIN", "0.55"))
 
 
 def best_score(question: str, embedder, milvus, collection: str, company_ids: list[str]) -> float:
-    """가장 가까운 본문 청크와의 코사인 유사도 (회사가 여럿이면 그중 가장 높은 값)."""
+    """Cosine similarity to the nearest body chunk (the highest across companies if there are several)."""
     vec = embedder.encode([question], normalize_embeddings=True).tolist()
     best = 0.0
     for company in company_ids:
         hits = milvus.search(collection, data=vec, limit=1, output_fields=["doc_id"],
                              filter=build_filter(None, company))[0]
         if hits:
-            best = max(best, float(hits[0]["distance"]))  # COSINE: distance가 곧 유사도 (클수록 가깝다)
+            best = max(best, float(hits[0]["distance"]))  # COSINE: distance is the similarity (higher is closer)
     return best
 
 
 def off_topic(question: str, deps, company_ids: list[str], threshold: float | None = None) -> tuple[bool, float]:
-    """(막을까, 점수). 기준이 0이거나 임베딩 모델이 없으면(테스트의 가짜 Deps) 막지 않는다."""
+    """(block it?, score). Never blocks if the threshold is 0 or there is no embedding model (the tests' fake Deps)."""
     threshold = RELEVANCE_MIN if threshold is None else threshold
     if threshold <= 0 or getattr(deps, "embedder", None) is None or getattr(deps, "milvus", None) is None:
         return False, 1.0
@@ -49,7 +49,7 @@ def off_topic(question: str, deps, company_ids: list[str], threshold: float | No
 
 
 def refusal(names: list[str], score: float) -> dict:
-    """화면에 보여 줄 거절 (HTTP 422의 detail)."""
+    """The refusal shown on screen (detail of an HTTP 422)."""
     who = " and ".join(names) if names else "these companies"
     return {"message": f"This question does not look like it is about {who}'s filings. This tool answers "
                        "questions from the uploaded reports (10-K, 10-Q, proxy), for example "

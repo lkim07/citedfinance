@@ -26,16 +26,16 @@ import accounts  # noqa: E402
 import quotas  # noqa: E402
 
 COOKIE = "session"
-# 운영(HTTPS)에서는 반드시 Secure. 로컬 http 개발에서 브라우저가 쿠키를 버리면 COOKIE_SECURE=0
+# Always Secure in production (HTTPS). For local http development, if the browser drops the cookie, set COOKIE_SECURE=0
 SECURE = os.environ.get("COOKIE_SECURE", "1") != "0"
-# 이 사이트 말고 쓰기 요청을 받아 줄 출처. 쉼표로 구분. 설정하지 않으면 로컬 개발 서버(Vite)만.
-# 운영에서는 ALLOWED_ORIGINS=""(빈 값)로 둔다: 화면과 API가 같은 주소라 같은 사이트 검사만으로 충분하다
+# Other origins allowed to send write requests, comma-separated. Unset means only the local dev server (Vite).
+# In production set ALLOWED_ORIGINS="" (empty): the UI and API share one origin, so the same-site check is enough
 DEV_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 EXTRA_ORIGINS = {o.strip() for o in os.environ.get("ALLOWED_ORIGINS", DEV_ORIGINS).split(",") if o.strip()}
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 
 router = APIRouter()
-ON_SIGNUP: list = []  # 가입 직후 부를 함수들 (user_id). main.py가 샘플 복사를 건다: 인증 코드는 문서를 모른다
+ON_SIGNUP: list = []  # functions called right after sign-up (user_id). main.py hooks in the sample copy: auth code knows nothing about documents
 
 
 def db():
@@ -57,7 +57,7 @@ def current_user(request: Request) -> dict:
 
 class SignupIn(BaseModel):
     email: str = Field(max_length=254)
-    password: str = Field(max_length=200)  # argon2에 아주 긴 입력을 넣어 서버를 괴롭히지 못하게
+    password: str = Field(max_length=200)  # so nobody can load the server with very long argon2 inputs
     invite_code: str = Field(max_length=40)
     name: str | None = Field(default=None, max_length=80)
 
@@ -77,7 +77,7 @@ def signup(body: SignupIn, response: Response):
         for hook in ON_SIGNUP:
             try:
                 hook(uid)
-            except Exception as e:  # noqa: BLE001 - 샘플 복사가 실패해도 가입은 된다 (다시 받기 버튼이 있다)
+            except Exception as e:  # noqa: BLE001 - sign-up succeeds even if copying samples fails (there is a restore button)
                 print(f"[signup] hook failed for user {uid}: {e}", flush=True)
         set_cookie(response, accounts.create_session(conn, uid))
         return accounts.public(accounts.get_user(conn, uid))
@@ -110,7 +110,7 @@ def me(user: dict = Depends(current_user)):
 
 
 def check_quota(user: dict, kind: str) -> None:
-    """한도에 닿았으면 429. 비용이 드는 일(LLM, LlamaParse)을 시작하기 전에 부른다."""
+    """429 when the quota is reached. Called before starting anything that costs money (LLM, LlamaParse)."""
     with db() as conn:
         try:
             quotas.check(conn, user, kind)
@@ -119,7 +119,7 @@ def check_quota(user: dict, kind: str) -> None:
 
 
 def count_usage(user: dict, kind: str) -> None:
-    """일이 끝난 뒤에 한 번 센다. 기록이 실패해도 사용자의 답은 막지 않는다."""
+    """Count once after the work is done. A failed record never blocks the user's answer."""
     try:
         with db() as conn:
             quotas.record(conn, user["id"], kind)
@@ -146,11 +146,11 @@ class PasswordIn(BaseModel):
 
 @router.post("/me/password")
 def change_password(body: PasswordIn, response: Response, user: dict = Depends(current_user)):
-    """지금 비밀번호를 다시 확인한다: 잠깐 자리를 비운 사이 남이 이 브라우저로 바꾸지 못하게.
-    바꾸면 모든 세션을 끝낸다 (다른 기기에서 로그인해 둔 것까지). 이 브라우저는 새 세션으로 이어진다."""
+    """Re-check the current password, so someone at an unattended browser cannot change it.
+    Changing it ends every session (including other devices). This browser continues with a new session."""
     with db() as conn:
         try:
-            accounts.authenticate(conn, user["email"], body.current_password)  # 틀리면 실패 기록, 5번이면 잠금
+            accounts.authenticate(conn, user["email"], body.current_password)  # a wrong password is recorded; 5 locks the account
             accounts.set_password(conn, user["id"], body.new_password)
         except accounts.TooManyAttempts as e:
             raise HTTPException(429, str(e)) from e
@@ -180,11 +180,11 @@ class PasswordIn(BaseModel):
 
 @router.post("/me/password")
 def change_password(body: PasswordIn, response: Response, user: dict = Depends(current_user)):
-    """지금 비밀번호를 다시 확인한다: 잠깐 자리를 비운 사이 남이 이 브라우저로 바꾸지 못하게.
-    바꾸면 모든 세션을 끝낸다 (다른 기기에서 로그인해 둔 것까지). 이 브라우저는 새 세션으로 이어진다."""
+    """Re-check the current password, so someone at an unattended browser cannot change it.
+    Changing it ends every session (including other devices). This browser continues with a new session."""
     with db() as conn:
         try:
-            accounts.authenticate(conn, user["email"], body.current_password)  # 틀리면 실패 기록, 5번이면 잠금
+            accounts.authenticate(conn, user["email"], body.current_password)  # a wrong password is recorded; 5 locks the account
             accounts.set_password(conn, user["id"], body.new_password)
         except accounts.TooManyAttempts as e:
             raise HTTPException(429, str(e)) from e
@@ -196,10 +196,10 @@ def change_password(body: PasswordIn, response: Response, user: dict = Depends(c
 
 
 async def check_origin(request: Request, call_next):
-    """CSRF 막기: 쓰기 요청이 다른 사이트에서 왔으면 거절한다.
+    """CSRF protection: reject write requests that come from another site.
 
-    브라우저는 다른 출처로 보내는 POST에 Origin을 붙인다. 같은 사이트(Host와 같은 주소)이거나 허용 목록에
-    있어야 한다. Origin이 없는 요청(curl, 테스트, 서버끼리)은 쿠키를 훔쳐 쓰는 공격이 아니라서 통과시킨다.
+    Browsers add Origin to cross-origin POSTs. It must be the same site (same address as Host) or on the allow list.
+    Requests without Origin (curl, tests, server to server) are not cookie-riding attacks, so they pass.
     """
     origin = request.headers.get("origin")
     if request.method in UNSAFE and origin:
@@ -210,6 +210,6 @@ async def check_origin(request: Request, call_next):
 
 
 def install(app: FastAPI) -> None:
-    """main.py가 부른다: 라우터와 Origin 검사를 붙인다."""
+    """Called by main.py: attaches the router and the Origin check."""
     app.include_router(router)
     app.middleware("http")(check_origin)

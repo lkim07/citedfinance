@@ -16,27 +16,27 @@ GOLDEN = Path("evals/golden.jsonl")
 
 
 def read_rows(path: Path) -> list[dict]:
-    """jsonl을 읽는다. 한 줄에 객체가 여러 개 붙어 있어도(줄바꿈 누락) 하나씩 꺼낸다."""
+    """Read jsonl. Even if several objects are stuck on one line (missing newline), pull them out one at a time."""
     decoder = json.JSONDecoder()
     rows = []
     for line in path.read_text(encoding="utf-8-sig").splitlines():
         line = line.strip()
         while line:
-            obj, end = decoder.raw_decode(line)  # 앞에서부터 JSON 하나만 읽고, 끝난 위치를 알려 준다
+            obj, end = decoder.raw_decode(line)  # reads one JSON from the front and reports where it ended
             rows.append(obj)
             line = line[end:].strip()
     return rows
 
 
 def qnum(row: dict) -> int:
-    """'q07' -> 7. 정렬용."""
+    """'q07' -> 7. For sorting."""
     return int(re.sub(r"\D", "", row["id"]) or 0)
 
 
 def main(candidates_path: str) -> None:
     merged = {}
     for row in read_rows(GOLDEN) + read_rows(Path(candidates_path)):
-        merged[row["id"]] = row  # 같은 id면 나중 것이 이긴다
+        merged[row["id"]] = row  # same id: the later one wins
 
     rows = sorted(merged.values(), key=qnum)
     with open(GOLDEN, "w", encoding="utf-8") as f:

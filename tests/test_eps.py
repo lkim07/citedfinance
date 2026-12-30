@@ -1,4 +1,4 @@
-"""현금흐름표 추출, 재무제표 간 검산, EPS 브리지, EPS 분해 테스트."""
+"""Tests for cash flow extraction, cross-statement checks, the EPS bridge and EPS decomposition."""
 import pytest
 from bridge import eps_bridge
 from decompose import is_eps_change_question, plan
@@ -6,7 +6,7 @@ from extract import check_cross_statement, extract_cash_flow, extract_income_sta
 from grounding import computed_source
 from test_numbers import CHUNK
 
-# FY2025 10-K p51 현금흐름표 일부 (LlamaParse 표기)
+# Part of the FY2025 10-K p51 cash flow statement (LlamaParse notation)
 P51 = """| Fiscal Year | 2025 | 2024 | 2023 |
 | --- | --- | --- | --- |
 | Cash flows from operating activities: |  |  |  |
@@ -30,9 +30,9 @@ REGISTRY = [{"doc_id": DOC, "fiscal_year": 2025}, {"doc_id": "amat-10k-fy2024", 
 def test_cash_flow_keeps_only_mapped_rows_through_nested_sections():
     cf = {(f["item"], f["period"]): f["value"] for f in FACTS if f["statement"] == "cash_flow"}
     assert cf[("share_repurchases", 2025)] == -4895
-    assert cf[("investment_gains_losses", 2025)] == -792      # 섹션 두 겹 아래의 행
+    assert cf[("investment_gains_losses", 2025)] == -792      # a row two sections deep
     assert cf[("operating_cash_flow", 2024)] == 8677
-    assert not any(item == "Proceeds from common stock issuances" for item, _ in cf)  # 목록에 없는 행은 건너뜀
+    assert not any(item == "Proceeds from common stock issuances" for item, _ in cf)  # rows not on the list are skipped
 
 
 def test_net_income_agrees_across_statements():
@@ -45,13 +45,13 @@ def test_net_income_agrees_across_statements():
 def test_eps_bridge_matches_homework():
     b = eps_bridge(FACTS)
     e = b["effects"]
-    # 숙제: 순이익 먼저 -0.2146, 주식 수 나중 +0.2700
+    # Homework: net income first -0.2146, share count second +0.2700
     assert e["net_income_first"]["net_income"] == pytest.approx(-0.2146, abs=1e-4)
     assert e["net_income_first"]["shares"] == pytest.approx(0.2700, abs=1e-4)
-    # 순서를 바꾸면 몫이 달라진다 (교차항 -0.0069를 누가 가져가느냐)
+    # Changing the order changes the split (who takes the cross term of -0.0069)
     assert e["shares_first"]["net_income"] == pytest.approx(-0.2215, abs=1e-4)
     assert e["shares_first"]["shares"] == pytest.approx(0.2769, abs=1e-4)
-    # 평균(Shapley)을 쓴다. 합은 어느 쪽이든 같다
+    # Use the average (Shapley). The sum is the same either way
     assert e["net_income"] + e["shares"] == pytest.approx(b["computed_change"])
     assert b["computed_change"] == pytest.approx(0.0554, abs=1e-4)
     assert b["reported_change"] == pytest.approx(0.05)
@@ -60,7 +60,7 @@ def test_eps_bridge_matches_homework():
 
 
 def test_how_much_questions_are_not_decomposed():
-    # q50: 숫자 질문. 분해하면 고정석이 원래 질문의 자리를 빼앗아 1.00 -> 0.00이 됐다
+    # q50: a numeric question. With decomposition, fixed seats took the original question's places and it went 1.00 -> 0.00
     q50 = "What was diluted EPS in fiscal 2024, and how much did it grow from fiscal 2023?"
     assert not is_eps_change_question(q50)
     assert plan(q50, REGISTRY, facts_loader=lambda d: FACTS) is None

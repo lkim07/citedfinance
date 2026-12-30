@@ -1,10 +1,10 @@
-"""두 축 문서 라우터 테스트: 문서 종류 -> 연도."""
+"""Tests for the two-axis document router: document type -> year."""
 from decompose import bridge_source
 from router import doc_types, route_docs
 
 DOCS = [{"doc_id": "fy25", "fiscal_year": 2025, "doc_type": "10-K"},
         {"doc_id": "fy24", "fiscal_year": 2024, "doc_type": "10-K"},
-        {"doc_id": "proxy26", "fiscal_year": 2025, "doc_type": "DEF 14A"}]  # 프록시가 마지막: 덮어쓰기 함정
+        {"doc_id": "proxy26", "fiscal_year": 2025, "doc_type": "DEF 14A"}]  # the proxy last: the overwrite trap
 
 
 def test_no_year_goes_to_latest():
@@ -29,7 +29,7 @@ def test_year_without_matching_report_searches_all():
 
 
 def test_same_fiscal_year_does_not_overwrite():
-    # 10-K와 프록시가 둘 다 fiscal 2025: 연도 딕셔너리 하나로 만들면 10-K가 사라진다
+    # The 10-K and the proxy are both fiscal 2025: one dict by year would make the 10-K disappear
     assert route_docs("What was net revenue in fiscal 2025?", DOCS) == ["fy25"]
     assert bridge_source("Why did net income decrease in FY2025?", DOCS) == ("fy25", 2025)
 

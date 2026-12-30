@@ -1,6 +1,6 @@
-"""10-Q만 있는 폴더에서 '왜 EPS/순이익이 바뀌었나' 질문: 분해하지 않는다 (예전에는 500).
+"""A 'why did EPS/net income change' question in a folder with only 10-Qs: no decomposition (this used to be a 500).
 
-베타 피드백 2.7: Google 폴더에 Alphabet 10-Q만 올리고 Ask를 쓰자 ValueError: max() iterable argument is empty.
+Beta feedback 2.7: uploading only an Alphabet 10-Q to a Google folder and using Ask gave ValueError: max() iterable argument is empty.
 """
 import sys
 from pathlib import Path

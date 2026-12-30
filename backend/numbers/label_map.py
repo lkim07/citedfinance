@@ -1,9 +1,9 @@
-"""처음 보는 재무제표 라벨을 공통 키로 매핑하는 LLM (Phase 10-1b, decision 043).
+"""LLM that maps never-seen statement labels to common keys (Phase 10-1b, decision 043).
 
-LLM이 하는 일은 하나: '이 라벨은 어느 키인가' (또는 '해당 없음'). 숫자는 읽지 않는다.
-받아들일지는 extract.py가 정한다: 키다운 단어 검사(KEY_HINTS) -> 검산 -> 빠진 항목 검사.
+The LLM does one thing: 'which key is this label' (or 'none'). It reads no numbers.
+extract.py decides whether to accept: key word check (KEY_HINTS) -> arithmetic checks -> missing item check.
 
-실험 (사람이 만든 정답 매핑과 비교):
+Experiment (compared with a hand-made answer mapping):
     uv run --project backend python backend/numbers/label_map.py --doc vlo-10k-fy2025 --truth evals/label_truth_vlo.json
 """
 
@@ -47,7 +47,7 @@ def describe(rows: dict[str, dict], keys: dict[str, str]) -> str:
 
 
 def llm_mapper(llm=None, model: str | None = None):
-    """extract_document(mapper=...)에 넘길 함수를 만든다. 서버는 이미 만든 OpenAI 클라이언트를 넘긴다."""
+    """Build the function passed to extract_document(mapper=...). The server passes its existing OpenAI client."""
     if llm is None:
         from openai import OpenAI
         llm = OpenAI()
@@ -61,15 +61,15 @@ def llm_mapper(llm=None, model: str | None = None):
             text_format=Mappings,
         )
         answer = {m.label: m.key for m in response.output_parsed.mappings}
-        return {label: answer.get(label) for label in rows}  # LLM이 라벨을 바꿔 적었으면 그 줄은 버린다
+        return {label: answer.get(label) for label in rows}  # if the LLM rewrote a label, that line is dropped
 
     return mapper
 
 
-# --- 실험 ------------------------------------------------------------------------------------
+# --- Experiment ------------------------------------------------------------------------------------
 
 def compare(proposals: dict[str, dict], truth: dict[str, dict]) -> dict:
-    """LLM 제안 vs 정답. 정답에 없는 라벨은 '키 없음(null)'이 정답이다."""
+    """LLM suggestions vs the answer key. For labels not in the answer key, 'no key (null)' is correct."""
     result = {"correct": 0, "total": 0, "wrong": []}
     for statement, mapping in proposals.items():
         expected = truth.get(statement, {})
@@ -88,7 +88,7 @@ def experiment(doc_id: str, truth_path: Path, parser: str = "llamaparse") -> Non
 
     chunks = extract.load_chunks(chunks_path(get_doc(doc_id), parser))
     truth = json.loads(truth_path.read_text(encoding="utf-8"))
-    empty = {s: {} for s in extract.STATEMENTS}  # 배운 매핑 없이: 사전만 있는 상태에서 시작
+    empty = {s: {} for s in extract.STATEMENTS}  # no learned mappings: start from the dictionary alone
     _, unknown, _ = extract.extract_all(chunks, doc_id, empty)
 
     mapper = llm_mapper()
@@ -111,7 +111,7 @@ def experiment(doc_id: str, truth_path: Path, parser: str = "llamaparse") -> Non
         for e in errors[:5]:
             print(f"  [check] {e}")
 
-    # 검산이 무엇을 못 잡는지: 정답에서 일부러 두 줄을 맞바꿔 본다
+    # What the checks cannot catch: deliberately swap two lines in the answer key
     swapped = {s: dict(m) for s, m in truth.items()}
     inc = swapped["income_statement"]
     ga = next(k for k, v in inc.items() if v == "general_admin")

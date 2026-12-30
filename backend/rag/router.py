@@ -48,7 +48,7 @@ QUARTER_WORDS = re.compile(
     r"10-?q|trailing|ttm|so far this year)\b",
     re.IGNORECASE,
 )
-# '최근'은 연간을 말하지 않을 때만 분기로 본다: "latest fiscal year"는 10-K다 (화면의 예시 질문)
+# 'Latest' means a quarter only when it does not say annual: "latest fiscal year" is the 10-K (the example question on screen)
 LATEST_WORDS = re.compile(r"\b(latest|most recent|recent|current|now)\b", re.IGNORECASE)
 ANNUAL_WORDS = re.compile(r"\b(fiscal|annual|year[- ]end|10-?k|fy\s?\d{4})\b", re.IGNORECASE)
 BARE_YEAR = re.compile(r"\b(20\d{2})\b")
@@ -60,12 +60,12 @@ FINANCIAL_WORDS = re.compile(
 
 
 def load_docs(company_id: str | None = None) -> list[dict]:
-    """라우터가 고를 수 있는 문서: ready 문서만, company_id를 주면 그 회사 것만 (decision 033)."""
+    """Documents the router can pick: ready documents only, and with company_id only that company's (decision 033)."""
     return load_sources(company_id)
 
 
 def doc_types(question: str) -> list[str]:
-    """1단계: 어느 종류의 문서를 볼지."""
+    """Step 1: which kind of document to look at."""
     proxy = bool(PROXY_WORDS.search(question))
     financial = bool(FINANCIAL_WORDS.search(question))
     if proxy and financial:
@@ -76,8 +76,8 @@ def doc_types(question: str) -> list[str]:
 
 
 def one_company(docs: list[dict]) -> None:
-    """라우터와 브리지는 연도로 문서를 고른다. 두 회사의 FY2025 10-K가 섞이면 dict의 같은 칸을 덮어써서
-    한 회사의 문서가 조용히 사라진다 (Phase 6의 프록시 함정과 같다). 그래서 회사가 섞이면 멈춘다 (decision 036).
+    """The router and bridge pick documents by year. If two companies' FY2025 10-Ks mix, they overwrite the same dict slot
+    and one company's document silently disappears (like the proxy trap in Phase 6). So it stops when companies mix (decision 036).
     """
     companies = {d.get("company_id") for d in docs} - {None}
     if len(companies) > 1:
@@ -86,7 +86,7 @@ def one_company(docs: list[dict]) -> None:
 
 
 def route_within_type(q: str, docs: list[dict], doc_type: str) -> list[str]:
-    """2단계: 한 종류 안에서 연도로 고른다."""
+    """Step 2: pick by year within one kind."""
     by_year = {d["fiscal_year"]: d["doc_id"] for d in docs if d["doc_type"] == doc_type}
     if not by_year:
         return []
@@ -95,21 +95,21 @@ def route_within_type(q: str, docs: list[dict], doc_type: str) -> list[str]:
     if doc_type == TEN_K:
         chosen |= {by_year[int(y)] for y in EXPLICIT_DOC.findall(q) if int(y) in by_year}
     for y in years:
-        # 10-K는 다음 해 리포트도 그해를 비교 연도로 싣는다. 프록시는 그해 보상만 다룬다
+        # A 10-K's following-year report also carries that year as a comparison year. A proxy covers only that year's compensation
         for report_year in ((y, y + 1) if doc_type == TEN_K else (y,)):
             if report_year in by_year:
                 chosen.add(by_year[report_year])
     if chosen:
         return sorted(chosen)
     if years or (doc_type == TEN_K and EXPLICIT_DOC.findall(q)):
-        return sorted(by_year.values())  # 연도를 말했는데 맞는 문서가 없으면 그 종류 전부
-    return [by_year[max(by_year)]]  # 연도가 없으면 그 종류의 최신 문서
+        return sorted(by_year.values())  # a year was mentioned but no document matches: all of that kind
+    return [by_year[max(by_year)]]  # no year: the latest document of that kind
 
 
 def quarterly_docs(q: str, docs: list[dict], asked: bool = False) -> list[str]:
-    """분기보고서(10-Q) 고르기. asked: 분류기가 이미 10-Q가 필요하다고 정했다 (LLM 분류).
+    """Pick quarterly reports (10-Q). asked: the classifier already decided a 10-Q is needed (LLM classification).
 
-    10-K/프록시 고르기는 그대로 두고 그 위에 더한다: 기존 질문(평가 골든셋)의 경로가 바뀌지 않는다.
+    10-K/proxy selection stays as is and this is added on top: existing questions (the eval golden set) keep their paths.
     """
     quarters = [d for d in docs if d["doc_type"] == TEN_Q]
     if not quarters:
@@ -120,11 +120,11 @@ def quarterly_docs(q: str, docs: list[dict], asked: bool = False) -> list[str]:
     latest = bool(LATEST_WORDS.search(q)) and not ANNUAL_WORDS.search(q)
     if not (asked or QUARTER_WORDS.search(q) or latest or only_quarterly_year):
         return []
-    # 같은 회계연도에 10-Q가 세 개까지 있다: 연도별 dict가 아니라 목록으로 고른다
+    # A fiscal year has up to three 10-Qs: pick from a list, not a dict by year
     named = [d for d in quarters if d["fiscal_year"] in years or int(d["period_end"][:4]) in years]
     if named:
         return sorted(d["doc_id"] for d in named)
-    return [max(quarters, key=lambda d: d["period_end"])["doc_id"]]  # 연도가 없으면 가장 최근 분기
+    return [max(quarters, key=lambda d: d["period_end"])["doc_id"]]  # no year: the latest quarter
 
 
 def route_docs(question: str, docs: list[dict], types: list[str] | None = None) -> list[str]:
@@ -132,14 +132,14 @@ def route_docs(question: str, docs: list[dict], types: list[str] | None = None) 
     quarterly = quarterly_docs(question.lower(), docs, asked=bool(types and TEN_Q in types))
     annual_types = [t for t in types if t != TEN_Q] if types else None
     if types == [TEN_Q]:
-        # 분류기가 10-Q만 필요하다고 했다. 그런데 올린 10-Q가 없으면 기본값(10-K)으로: 빈 목록이면 아무것도 못 찾는다
+        # The classifier said only a 10-Q is needed. But if no 10-Q was uploaded, fall back to the default (10-K): an empty list finds nothing
         annual_types = [] if quarterly else [TEN_K]
     chosen = _route_docs(question, docs, annual_types) if annual_types != [] else []
     return sorted(set(chosen) | set(quarterly))
 
 
 def _route_docs(question: str, docs: list[dict], types: list[str] | None = None) -> list[str]:
-    """types: 문서 종류를 밖에서 정했으면 (LLM 분류기, decision 026) 그것을 쓴다. 없으면 규칙."""
+    """types: if the document type was decided outside (the LLM classifier, decision 026), use it. Otherwise rules."""
     q = question.lower()
     chosen = []
     for t in types or doc_types(question):

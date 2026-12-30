@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Cloudflare Origin 인증서와 키를 Parameter Store(/citedfinance-tls)에서 받아 certs/ 에 둔다 (서버에서, Phase 11-4)
+# Pull the Cloudflare Origin certificate and key from Parameter Store (/citedfinance-tls) into certs/ (on the server, Phase 11-4)
 #   sudo ./fetch-certs.sh
 set -euo pipefail
-umask 077   # 새 파일과 폴더는 root만 읽고 쓰기
+umask 077   # new files and folders are readable and writable by root only
 
 mkdir -p certs
 aws ssm get-parameter --name /citedfinance-tls/origin-cert --region us-west-2 \

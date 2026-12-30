@@ -15,13 +15,13 @@ from registry import get_doc, parsed_dir, pdf_path
 
 
 def fetch(doc: dict, pages: str | None) -> None:
-    """API를 호출해서 응답을 가공하지 않고 저장한다. 크레딧이 든다."""
+    """Call the API and save the response unprocessed. Costs credits."""
     import pymupdf
     from llama_cloud import LlamaCloud
 
     pdf = pdf_path(doc)
     pages = pages or f"1-{pymupdf.open(pdf).page_count}"
-    client = LlamaCloud()  # LLAMA_CLOUD_API_KEY 환경 변수를 읽는다
+    client = LlamaCloud()  # reads the LLAMA_CLOUD_API_KEY environment variable
     file = client.files.create(file=str(pdf), purpose="parse")
     result = client.parsing.parse(
         file_id=file.id,
@@ -37,7 +37,7 @@ def fetch(doc: dict, pages: str | None) -> None:
 
 
 def to_blocks(raw: dict) -> list[dict]:
-    """raw.json -> PyMuPDF와 같은 형식의 페이지 리스트."""
+    """raw.json -> a page list in the same format as PyMuPDF."""
     pages_out = []
     for page in raw["items"]["pages"]:
         page_num = page["page_number"]
@@ -68,7 +68,7 @@ def to_blocks(raw: dict) -> list[dict]:
 
 
 def convert(doc: dict) -> None:
-    """raw.json을 읽어 페이지별 JSON으로 바꾼다. API를 부르지 않는다."""
+    """Read raw.json and turn it into per-page JSON. Does not call the API."""
     out = parsed_dir(doc, "llamaparse")
     raw = json.loads((out / "raw.json").read_text(encoding="utf-8"))
     for page in to_blocks(raw):

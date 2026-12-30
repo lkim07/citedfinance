@@ -14,12 +14,12 @@ from registry import get_doc, parsed_dir, pdf_path
 
 
 def parse_page(page: pymupdf.Page) -> dict:
-    """한 페이지를 {page, width, height, blocks} 딕셔너리로 바꾼다."""
+    """Turn one page into a {page, width, height, blocks} dict."""
     blocks = []
     total = 0
-    page_num = page.number + 1  # 이 아래로는 1부터 세는 번호만 쓴다
+    page_num = page.number + 1  # from here on, only 1-based numbers
     for x0, y0, x1, y1, text, block_no, block_type in page.get_text("blocks"):
-        if block_type == 1:  # 이미지 블록
+        if block_type == 1:  # image block
             continue
         total += 1
         text = text.strip()
@@ -38,14 +38,14 @@ def parse_page(page: pymupdf.Page) -> dict:
 
 
 def is_noise(text: str, bbox: list[float], page_num: int) -> bool:
-    """검색에 쓸모없는 블록이면 True. 위치만이 아니라 내용과 위치를 같이 본다 (decision 007)."""
-    # 머리글: 모든 페이지 위쪽의 "Table of Contents" 링크
+    """True if the block is useless for search. Looks at content and position together, not just position (decision 007)."""
+    # Header: the "Table of Contents" link at the top of every page
     if text == "Table of Contents" and bbox[1] < 50:
         return True
-    # 바닥글: 숫자만 있는 짧은 텍스트 (첨부 서류는 페이지 번호가 1부터 다시 시작한다)
+    # Footer: short text with only a number (exhibits restart page numbers at 1)
     if text.isdigit() and len(text) <= 3:
         return True
-    # 빈 블록
+    # Empty block
     if text == "":
         return True
     return False

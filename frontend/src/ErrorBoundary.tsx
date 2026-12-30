@@ -1,5 +1,5 @@
-// 화면을 그리다 오류가 나면 흰 화면 대신 무엇이 깨졌는지 보여 준다.
-// React는 렌더 중 오류가 나면 화면 전체를 지운다: 이 경계가 없으면 사용자는 빈 화면만 본다.
+// If drawing the screen fails, show what broke instead of a white screen.
+// React wipes the whole screen on a render error: without this boundary the user sees only a blank screen.
 import { Component } from "react";
 import type { ErrorInfo, ReactNode } from "react";
 

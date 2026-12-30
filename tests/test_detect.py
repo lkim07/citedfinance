@@ -49,11 +49,11 @@ def test_company_names_match_loosely():
     assert name_key("Applied Materials, Inc.") == "applied materials"
     assert same_company("LAM RESEARCH CORPORATION", "Lam Research")
     assert not same_company("LAM RESEARCH CORPORATION", "Applied Materials")
-    assert same_company(None, "Anything")  # 못 읽었으면 경고하지 않는다
+    assert same_company(None, "Anything")  # no warning if it could not be read
 
 
 def test_exhibits_start_after_the_signatures_not_at_the_index():
-    """AMAT FY2025 순서: Item 15(44쪽) ... 첨부 서류 목록(84쪽) -> 서명란(87쪽) -> Exhibit 21(88쪽)."""
+    """AMAT FY2025 order: Item 15 (p44) ... exhibit index (p84) -> signatures (p87) -> Exhibit 21 (p88)."""
     from detect import exhibit_start_page
     pages = ["Form 10-K cover", "PART IV\nItem 15: Exhibits, Financial Statement Schedules",
              "Table of Contents\nINDEX TO EXHIBITS\nExhibit No. Description\n3.1 Amended and Restated",
@@ -62,5 +62,5 @@ def test_exhibits_start_after_the_signatures_not_at_the_index():
     assert exhibit_start_page(pages) == 5
     lam = ["cover", "Table of Contents\nEXHIBIT INDEX\nExhibit Description", "Table of Contents\nSIGNATURES",
            "Table of Contents\nPOWER OF ATTORNEY AND SIGNATURES", "Exhibit 4.6\nDESCRIPTION OF COMMON STOCK"]
-    assert exhibit_start_page(lam) == 5  # 위임장 서명란을 지나 Exhibit 4.6부터
-    assert exhibit_start_page(["cover", "body", "SIGNATURES"]) is None  # 첨부 서류가 안 붙은 PDF
+    assert exhibit_start_page(lam) == 5  # past the power of attorney signatures, from Exhibit 4.6
+    assert exhibit_start_page(["cover", "body", "SIGNATURES"]) is None  # a PDF with no exhibits attached

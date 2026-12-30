@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Parameter Store의 /citedfinance/* 값을 읽어 .env 를 만든다 (서버에서 실행, Phase 11-4)
-#   ./fetch-env.sh            -> 현재 폴더에 .env
-# 비밀은 저장소에도 이미지에도 없다. 서버 디스크의 .env(관리자만 읽기)에만 잠깐 있다
+# Read the /citedfinance/* values in Parameter Store and write .env (run on the server, Phase 11-4)
+#   ./fetch-env.sh            -> .env in the current folder
+# Secrets are in neither the repository nor the image. They live only briefly in .env on the server disk (admin-readable only)
 set -euo pipefail
-umask 077   # 새로 만드는 파일은 주인만 읽고 쓰기
+umask 077   # new files are readable and writable by the owner only
 
 aws ssm get-parameters-by-path \
   --path /citedfinance --with-decryption --region us-west-2 \

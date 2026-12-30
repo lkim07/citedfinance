@@ -1,12 +1,12 @@
-"""golden.jsonl 검증 스크립트.
+"""golden.jsonl validation script.
 
-사용법:
+Usage:
     python evals/validate.py evals/golden.jsonl
     python evals/validate.py evals/golden.jsonl --check-quotes
 
-1단계(항상): 각 줄이 JSON인지, 필수 필드와 타입이 맞는지 검사한다.
-2단계(--check-quotes): evidence의 quote가 그 문서(doc)의 그 page에 정말 있는지 PDF에서 확인한다.
-                       문서 파일 위치는 data/sources.json에서 찾는다.
+Stage 1 (always): check that each line is JSON with the required fields and types.
+Stage 2 (--check-quotes): check in the PDF that each evidence quote is really on that page of that document (doc).
+                       Document file locations come from data/sources.json.
 """
 
 import argparse
@@ -15,12 +15,12 @@ import re
 import sys
 from pathlib import Path
 
-# 질문 유형은 이 네 가지만 허용한다. 라우터를 평가할 때 정답 라벨로 쓸 값이다.
-DEFAULT_DOC = "amat-10k-fy2025"  # doc이 없는 근거는 FY2025 10-K의 것이다
+# Only these four question types are allowed. They are the gold labels when evaluating the router.
+DEFAULT_DOC = "amat-10k-fy2025"  # evidence without doc belongs to the FY2025 10-K
 
 VALID_TYPES = {"why", "numeric", "compare", "unanswerable"}
 
-# 필드 이름 -> 기대하는 파이썬 타입
+# Field name -> expected Python type
 REQUIRED_FIELDS = {
     "id": str,
     "type": str,
@@ -32,75 +32,75 @@ REQUIRED_FIELDS = {
 
 
 def validate_row(row: dict) -> list[str]:
-    """한 줄(질문 하나)을 검사하고, 발견한 문제를 문자열 목록으로 돌려준다."""
+    """Check one line (one question) and return the problems found as a list of strings."""
     errors = []
 
-    # 1) 필수 필드가 있고 타입이 맞는가
+    # 1) Are the required fields present with the right types
     for field, expected_type in REQUIRED_FIELDS.items():
         if field not in row:
-            errors.append(f"'{field}' 필드가 없음")
+            errors.append(f"missing field '{field}'")
         elif not isinstance(row[field], expected_type):
-            errors.append(f"'{field}'는 {expected_type.__name__}이어야 함")
+            errors.append(f"'{field}' must be {expected_type.__name__}")
 
-    # 타입이 틀렸으면 아래 검사는 의미가 없으니 여기서 멈춘다
+    # With a wrong type the checks below are meaningless, so stop here
     if errors:
         return errors
 
-    # 2) type 값이 허용된 것인가
+    # 2) Is the type value an allowed one
     if row["type"] not in VALID_TYPES:
-        errors.append(f"type '{row['type']}'은 {sorted(VALID_TYPES)} 중 하나여야 함")
+        errors.append(f"type '{row['type']}' must be one of {sorted(VALID_TYPES)}")
 
-    # 3) 답 없는 질문은 근거가 비어 있어야 하고, 나머지는 근거가 최소 1개 있어야 한다
+    # 3) Unanswerable questions must have empty evidence; the rest need at least one piece
     if row["type"] == "unanswerable" and row["evidence"]:
-        errors.append("unanswerable인데 evidence가 있음")
+        errors.append("unanswerable but has evidence")
     if row["type"] != "unanswerable" and not row["evidence"]:
-        errors.append("evidence가 비어 있음")
+        errors.append("evidence is empty")
 
-    # 4) evidence 하나하나(와 그 alternatives)가 page(양의 정수)와 quote(비어 있지 않은 문자열)를 갖는가
+    # 4) Does each evidence (and its alternatives) have page (a positive integer) and quote (a non-empty string)
     for i, ev in enumerate(row["evidence"]):
         alternatives = ev.get("alternatives", [])
         if not isinstance(alternatives, list):
-            errors.append(f"evidence[{i}].alternatives는 리스트여야 함")
+            errors.append(f"evidence[{i}].alternatives must be a list")
             alternatives = []
         for label, option in [(f"evidence[{i}]", ev)] + [
             (f"evidence[{i}].alternatives[{j}]", alt) for j, alt in enumerate(alternatives)
         ]:
             page = option.get("page")
             if not isinstance(page, int) or page < 1:
-                errors.append(f"{label}.page는 1 이상의 정수여야 함")
+                errors.append(f"{label}.page must be an integer of 1 or more")
             if "doc" in option and not isinstance(option["doc"], str):
-                errors.append(f"{label}.doc은 문자열(doc_id)이어야 함")
+                errors.append(f"{label}.doc must be a string (doc_id)")
             if not option.get("quote"):
-                errors.append(f"{label}.quote가 비어 있음")
+                errors.append(f"{label}.quote is empty")
 
-    # 5) numbers의 값은 모두 숫자여야 한다 (bool은 int의 하위 타입이라 따로 막는다)
+    # 5) Every value in numbers must be a number (bool is a subtype of int, so block it separately)
     for key, value in row["numbers"].items():
         if isinstance(value, bool) or not isinstance(value, (int, float)):
-            errors.append(f"numbers['{key}']가 숫자가 아님")
+            errors.append(f"numbers['{key}'] is not a number")
 
     return errors
 
 
 def normalize(text: str) -> str:
-    """공백, 줄바꿈을 한 칸으로 합친다. PDF 텍스트는 줄바꿈 위치가 제멋대로라서 필요하다."""
+    """Collapse spaces and line breaks into one space. Needed because line breaks in PDF text fall anywhere."""
     return re.sub(r"\s+", " ", text).strip()
 
 
 def check_quotes(rows: list[dict]) -> list[str]:
-    """evidence의 quote가 그 문서의 그 page에 실제로 있는지 PDF를 열어 확인한다.
+    """Open the PDF and check that each evidence quote is really on that page of that document.
 
-    문서는 evidence의 doc(없으면 FY2025 10-K)으로 정하고, 파일 위치는 data/sources.json과 data/app.db에서 찾는다.
+    The document is the evidence's doc (FY2025 10-K if missing); file locations come from data/sources.json and data/app.db.
     """
-    import pymupdf  # --check-quotes를 쓸 때만 필요하므로 여기서 import한다
+    import pymupdf  # only needed with --check-quotes, so imported here
 
     sources = {d["doc_id"]: d for d in json.loads(Path("data/sources.json").read_text(encoding="utf-8-sig"))}
-    app_db = Path("data/app.db")  # 업로드한 문서(Phase 9)는 sources.json이 아니라 레지스트리 DB에만 있다
+    app_db = Path("data/app.db")  # uploaded documents (Phase 9) exist only in the registry DB, not sources.json
     if app_db.exists():
         import sqlite3
         with sqlite3.connect(app_db) as conn:
             sources |= {doc_id: {"doc_id": doc_id, "file": file}
                         for doc_id, file in conn.execute("SELECT doc_id, file FROM documents")}
-    pages_by_doc = {}  # 문서마다 페이지 텍스트를 한 번만 뽑아 둔다
+    pages_by_doc = {}  # extract page text once per document
 
     def pages_of(doc_id: str) -> list[str] | None:
         if doc_id not in pages_by_doc:
@@ -117,24 +117,24 @@ def check_quotes(rows: list[dict]) -> list[str]:
             doc_id = ev.get("doc", DEFAULT_DOC)
             pages = pages_of(doc_id)
             if pages is None:
-                errors.append(f"{row['id']}: 등록되지 않은 문서 '{doc_id}'")
+                errors.append(f"{row['id']}: unregistered document '{doc_id}'")
                 continue
             page = ev.get("page")
             if not isinstance(page, int) or not 1 <= page <= len(pages):
-                errors.append(f"{row['id']}: {doc_id} p{page}는 PDF 범위(1~{len(pages)}) 밖")
+                errors.append(f"{row['id']}: {doc_id} p{page} is outside the PDF (1-{len(pages)})")
                 continue
             if normalize(ev["quote"]) not in pages[page - 1]:
-                errors.append(f"{row['id']}: {doc_id} p{page}에서 quote를 찾지 못함 -> {ev['quote']!r}")
+                errors.append(f"{row['id']}: quote not found on {doc_id} p{page} -> {ev['quote']!r}")
     return errors
 
 
 def check_chunk_quotes(rows: list[dict], parser: str = "llamaparse") -> list[str]:
-    """evidence의 quote가 그 문서의 청크 중 하나에 그대로 있는지 (평가와 같은 정규화로).
+    """Is each evidence quote exactly in one of that document's chunks (with the same normalization as the eval).
 
-    --check-quotes는 PDF 텍스트(PyMuPDF)와 대조한다. 그런데 표는 파서마다 읽는 순서가 다르다:
-    PyMuPDF는 열 단위로 "29,649,352 27,799,212"처럼 붙여 읽지만, LlamaParse는 행 단위라
-    두 숫자가 다른 행에 있다. PDF 검사를 통과해도 평가에서 영원히 못 찾는 quote가 생긴다 (q53).
-    청크 파일이 없는 문서는 건너뛴다 (CI에는 청크가 없다).
+    --check-quotes compares against PDF text (PyMuPDF). But parsers read tables in different orders:
+    PyMuPDF reads by column, joining "29,649,352 27,799,212", while LlamaParse reads by row,
+    so the two numbers are in different rows. A quote can pass the PDF check yet never be found by the eval (q53).
+    Documents without chunk files are skipped (CI has no chunks).
     """
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from textnorm import norm
@@ -162,42 +162,42 @@ def check_chunk_quotes(rows: list[dict], parser: str = "llamaparse") -> list[str
                 if any(norm(opt["quote"]) in c for c in chunks):
                     found = True
             if checked and not found:
-                errors.append(f"{row['id']}: 어느 청크에서도 찾지 못함 (원래 위치와 대안 모두) -> {ev['quote']!r}")
-            # 대안 하나하나도 확인: 찾을 수 없는 대안은 쓸모가 없다
+                errors.append(f"{row['id']}: not found in any chunk (original location and alternatives) -> {ev['quote']!r}")
+            # Check each alternative too: an alternative that cannot be found is useless
             for opt in ev.get("alternatives", []):
                 chunks = chunks_of(opt.get("doc", DEFAULT_DOC))
                 if chunks is not None and not any(norm(opt["quote"]) in c for c in chunks):
-                    errors.append(f"{row['id']}: 대안 quote가 청크에 없음 -> {opt['quote']!r}")
+                    errors.append(f"{row['id']}: alternative quote not in chunks -> {opt['quote']!r}")
     return errors
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="golden.jsonl 검증")
+    parser = argparse.ArgumentParser(description="validate golden.jsonl")
     parser.add_argument("path", type=Path)
-    parser.add_argument("--check-quotes", action="store_true", help="quote를 원본 PDF와 대조 (data/sources.json 사용)")
+    parser.add_argument("--check-quotes", action="store_true", help="compare quotes with the source PDFs (uses data/sources.json)")
     parser.add_argument("--check-chunks", action="store_true",
-                        help="quote가 청크(data/chunks/<doc>/llamaparse.jsonl)에 평가와 같은 정규화로 있는지 확인")
+                        help="check that quotes are in the chunks (data/chunks/<doc>/llamaparse.jsonl) under the eval's normalization")
     args = parser.parse_args()
 
     rows, errors, seen_ids = [], [], set()
 
-    # jsonl은 "한 줄 = JSON 하나"이므로 줄 단위로 읽는다
-    with args.path.open(encoding="utf-8-sig") as f:  # BOM이 있어도 읽는다
+    # jsonl is "one line = one JSON", so read line by line
+    with args.path.open(encoding="utf-8-sig") as f:  # reads even with a BOM
         for line_no, line in enumerate(f, start=1):
             if not line.strip():
-                continue  # 빈 줄은 건너뛴다
+                continue  # skip empty lines
             try:
                 row = json.loads(line)
             except json.JSONDecodeError as e:
-                errors.append(f"{line_no}번째 줄: JSON 파싱 실패 ({e.msg})")
+                errors.append(f"line {line_no}: JSON parse failed ({e.msg})")
                 continue
 
             for err in validate_row(row):
-                errors.append(f"{line_no}번째 줄 ({row.get('id', '?')}): {err}")
+                errors.append(f"line {line_no} ({row.get('id', '?')}): {err}")
 
-            # id가 겹치면 평가 결과를 질문에 매칭할 수 없다
+            # With duplicate ids, eval results cannot be matched to questions
             if row.get("id") in seen_ids:
-                errors.append(f"{line_no}번째 줄: id '{row['id']}' 중복")
+                errors.append(f"line {line_no}: duplicate id '{row['id']}'")
             seen_ids.add(row.get("id"))
             rows.append(row)
 
@@ -207,17 +207,17 @@ def main() -> int:
         errors += check_chunk_quotes(rows)
 
     if errors:
-        print(f"문제 {len(errors)}개 발견:")
+        print(f"found {len(errors)} problems:")
         for err in errors:
             print("  -", err)
-        return 1  # 0이 아닌 종료 코드 = 실패. 나중에 CI가 이 값을 보고 빌드를 멈춘다
+        return 1  # a non-zero exit code = failure. CI reads it and stops the build
 
     counts = {t: sum(r["type"] == t for r in rows) for t in sorted(VALID_TYPES)}
-    print(f"OK: 질문 {len(rows)}개, 유형별 {counts}")
-    # 초안(source: claude-draft) 중 사람이 아직 검증하지 않은 것
+    print(f"OK: {len(rows)} questions, by type {counts}")
+    # Drafts (source: claude-draft) a person has not verified yet
     unverified = [r["id"] for r in rows if r.get("verified") is False]
     if unverified:
-        print(f"아직 검증 안 됨 {len(unverified)}개: {', '.join(unverified)}")
+        print(f"not yet verified: {len(unverified)}: {', '.join(unverified)}")
     return 0
 
 

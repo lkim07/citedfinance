@@ -1,7 +1,7 @@
-"""일회성 스크립트: q01, q42의 숫자 근거에 손익계산서 위치를 alternatives로 추가한다.
+"""One-off script: add income statement locations as alternatives to the numeric evidence of q01 and q42.
 
-같은 숫자가 MD&A 표(p30, p34, p36)와 손익계산서(FY2025 p47, FY2024 p52)에 둘 다 있다 (decision 013).
-이미 같은 alternative가 있으면 건너뛴다. 실행 후 validate.py --check-quotes로 확인하고 이 파일은 지운다.
+The same numbers are in both the MD&A tables (p30, p34, p36) and the income statement (FY2025 p47, FY2024 p52) (decision 013).
+Skips alternatives already present. After running, check with validate.py --check-quotes and delete this file.
 """
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ from pathlib import Path
 GOLDEN = Path("evals/golden.jsonl")
 IS = "Consolidated Statements of Operations"
 
-# (질문 id, 원래 quote) -> 추가할 alternative
+# (question id, original quote) -> alternative to add
 PATCHES = {
     ("q01", "Net income $ 6,998 $ 7,177 $ (179)"):
         {"doc": "amat-10k-fy2025", "page": 47, "section": IS, "quote": "Net income $ 6,998 $ 7,177"},

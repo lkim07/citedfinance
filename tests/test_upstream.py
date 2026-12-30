@@ -17,7 +17,7 @@ def status_error(cls, code, body=None):
 
 
 @pytest.mark.parametrize("error, status, words", [
-    (status_error(openai.AuthenticationError, 401), 503, "owner"),  # 지난번 키 만료: 500이 아니라
+    (status_error(openai.AuthenticationError, 401), 503, "owner"),  # last time the key expired: not a 500
     (status_error(openai.RateLimitError, 429, {"code": "insufficient_quota"}), 503, "budget"),
     (status_error(openai.RateLimitError, 429), 503, "busy"),
     (openai.APITimeoutError(request=REQ), 504, "too long"),
@@ -28,7 +28,7 @@ def status_error(cls, code, body=None):
 def test_openai_errors_get_a_status_and_a_plain_message(error, status, words):
     got_status, message = upstream.describe(error)
     assert got_status == status and words in message
-    assert "boom" not in message  # 내부 오류 문구는 사용자에게 보이지 않는다 (로그에만)
+    assert "boom" not in message  # internal error text is never shown to users (logs only)
 
 
 def test_other_errors_are_left_alone():

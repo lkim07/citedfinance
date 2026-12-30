@@ -1,8 +1,8 @@
-"""데이터 경로는 paths.py 한 곳에서 (Phase 11-2, decision 052).
+"""Data paths live in one place, paths.py (Phase 11-2, decision 052).
 
-같은 파일을 가리키는 경로가 두 모듈에 따로 적혀 있으면, 하나만 바뀌었을 때 쓰는 곳과 읽는 곳이 갈라진다.
-오류는 나지 않고 "근거 없음"이나 빈 대시보드가 나온다. 그래서 (1) 환경변수 하나로 모두가 같이 움직이는지,
-(2) 코드에 "data/..." 경로가 다시 생기지 않았는지 검사한다.
+When paths to the same file are written separately in two modules, changing one splits the writer from the reader.
+No error appears; you get "no evidence" or an empty dashboard. So check (1) that one environment variable moves everything together,
+and (2) that no "data/..." path has crept back into the code.
 """
 
 import json
@@ -17,7 +17,7 @@ BACKEND = ROOT / "backend"
 
 
 def test_one_env_var_moves_every_module(tmp_path):
-    # 새 프로세스: 모듈은 import할 때 경로를 정한다. 이 테스트 프로세스에는 이미 import돼 있을 수 있다
+    # A new process: modules decide paths at import time. This test process may have imported them already
     code = """
 import json, sys
 sys.path[:0] = [r"{b}/ingest", r"{b}/numbers"]
@@ -36,7 +36,7 @@ print(json.dumps({{
     vol = tmp_path / "vol"
     assert Path(got["app_db"]) == vol / "app.db"
     assert Path(got["registry_data"]) == vol
-    assert Path(got["numbers_extract"]) == Path(got["numbers_bridge"]) == vol / "numbers.db"  # 쓰는 곳 = 읽는 곳
+    assert Path(got["numbers_extract"]) == Path(got["numbers_bridge"]) == vol / "numbers.db"  # writer = reader
     assert Path(got["label_map"]) == vol / "label_map.json"
     assert Path(got["milvus"]) == vol / "milvus.db"
 

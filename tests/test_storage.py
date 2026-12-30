@@ -1,4 +1,4 @@
-"""PDF 저장소 경계 (Phase 11-2b, decision 053): 로컬 구현과, 읽는 길이 storage 하나로 모이는지."""
+"""PDF storage boundary (Phase 11-2b, decision 053): the local implementation, and whether reads all go through storage."""
 
 import sys
 from pathlib import Path
@@ -30,7 +30,7 @@ def test_put_moves_the_temp_file_into_place(local):
     src = tmp_pdf(local / "_tmp")
     storage.put("uploads/lrcx/lrcx-10k-fy2025.pdf", src)
     assert (local / "uploads" / "lrcx" / "lrcx-10k-fy2025.pdf").read_bytes() == b"%PDF-1.7 test"
-    assert not src.exists()  # 옮겼다: 임시 파일이 남지 않는다
+    assert not src.exists()  # moved: no temp file left
     assert storage.exists("uploads/lrcx/lrcx-10k-fy2025.pdf")
 
 
@@ -39,7 +39,7 @@ def test_copy_then_delete_is_idempotent(local):
     storage.copy("uploads/lrcx/a.pdf", "uploads/amat/a.pdf")
     assert storage.exists("uploads/lrcx/a.pdf") and storage.exists("uploads/amat/a.pdf")
     storage.delete("uploads/lrcx/a.pdf")
-    storage.delete("uploads/lrcx/a.pdf")  # 두 번 지워도 오류가 없다
+    storage.delete("uploads/lrcx/a.pdf")  # deleting twice gives no error
     assert not storage.exists("uploads/lrcx/a.pdf")
 
 
@@ -51,11 +51,11 @@ def test_keys_cannot_leave_the_data_folder(local):
 
 
 def test_local_storage_has_no_url(local):
-    assert storage.url("uploads/lrcx/a.pdf") is None  # 서버가 파일을 직접 보낸다
+    assert storage.url("uploads/lrcx/a.pdf") is None  # the server sends the file itself
 
 
 def test_pdf_path_goes_through_storage(local):
-    # 하이라이트, LlamaParse, 표지 읽기가 모두 pdf_path를 쓴다: 저장소를 바꾸면 같이 바뀌어야 한다
+    # Highlights, LlamaParse and cover reading all use pdf_path: changing storage must change them together
     doc = {"file": "uploads/lrcx/lrcx-10k-fy2025.pdf"}
     assert registry.pdf_path(doc) == local / "uploads" / "lrcx" / "lrcx-10k-fy2025.pdf"
 

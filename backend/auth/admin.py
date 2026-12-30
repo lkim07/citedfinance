@@ -1,15 +1,15 @@
-"""관리자 명령어 (클로즈 베타: 메일 발송 대신, docs/design/auth.md).
+"""Admin commands (closed beta: instead of sending email, docs/design/auth.md).
 
     uv run --project backend python backend/auth/admin.py create-admin --email you@example.com
     uv run --project backend python backend/auth/admin.py invite --note "friend from UBC"
     uv run --project backend python backend/auth/admin.py reset-password --email a@b.com
     uv run --project backend python backend/auth/admin.py set-plan --email a@b.com --plan unlimited
     uv run --project backend python backend/auth/admin.py disable --email a@b.com
-    uv run --project backend python backend/auth/admin.py unlock --email a@b.com      # 로그인 5번 실패 잠금 풀기
-    uv run --project backend python backend/auth/admin.py adopt-answers --email you@example.com  # 로그인 전 답변 기록 가져오기
+    uv run --project backend python backend/auth/admin.py unlock --email a@b.com      # unlock after 5 failed sign-ins
+    uv run --project backend python backend/auth/admin.py adopt-answers --email you@example.com  # take over answer history from before sign-in
     uv run --project backend python backend/auth/admin.py users
 
-Docker 안에서: docker compose exec app python backend/auth/admin.py users
+Inside Docker: docker compose exec app python backend/auth/admin.py users
 """
 
 import argparse
@@ -46,7 +46,7 @@ def main(argv=None) -> None:
     with closing(accounts.connect()) as conn:
         try:
             if args.command == "create-admin":
-                password = getpass.getpass("password (min 10 characters): ")  # 화면과 셸 기록에 남지 않게
+                password = getpass.getpass("password (min 10 characters): ")  # kept out of the screen and shell history
                 if password != getpass.getpass("again: "):
                     sys.exit("passwords do not match")
                 uid = accounts.create_user(conn, args.email, password, is_admin=True, plan="unlimited")

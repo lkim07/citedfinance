@@ -1,4 +1,4 @@
-"""비교 화면의 API (Phase 10-5): 이벤트 흐름, 회사 확인, 화면용 출처. 에이전트와 하이라이트는 가짜로 바꾼다."""
+"""The comparison screen's API (Phase 10-5): event flow, company checks, sources for the screen. The agent and highlights are faked."""
 
 import json
 import sys
@@ -70,7 +70,7 @@ def client():
     })
     app = FastAPI()
     app.include_router(compare.router)
-    # 회사 권한은 check_companies가 store로 확인한다: 테스트 DB에 공유 샘플로 넣어 둔다
+    # check_companies verifies company access through store: put them in the test DB as shared samples
     with closing(store.connect()) as conn:
         for cid in ("vlo", "lrcx"):
             store.add_company(conn, cid, cid)
@@ -89,11 +89,11 @@ def test_stream_sends_progress_then_one_answer(client):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
     events = read_events(r)
     assert [e["type"] for e in events] == ["start", "thinking", "tool_started", "tool_done", "answer"]
-    assert events[0]["companies"] == ["vlo"] and client.seen["ids"] == ["vlo"]  # 중복은 뺀다
+    assert events[0]["companies"] == ["vlo"] and client.seen["ids"] == ["vlo"]  # duplicates removed
     answer = events[-1]["answer"]
-    assert "results" not in answer  # 도구 결과 원문은 보내지 않는다
+    assert "results" not in answer  # raw tool results are not sent
     assert answer["unavailable"] == ["Marathon Petroleum"]
-    # 보낸 답을 서버가 저장하고 그 id를 같이 보낸다 (Phase 10-7)
+    # The server saves the answer it sent and sends its id along (Phase 10-7)
     assert client.seen["saved"] == ("compare", ["vlo"], "Compare Valero and Marathon", "partial", 1)
     assert answer["answer_id"] == 42
 
@@ -101,13 +101,13 @@ def test_stream_sends_progress_then_one_answer(client):
 def test_sources_for_chunks_cover_pages_and_the_registry(client):
     events = read_events(client.post("/compare/stream", json={"question": "Compare", "company_ids": ["vlo"]}))
     sources = events[-1]["answer"]["sources"]
-    # 문장의 숫자(1.9%는 PDF에 없다) + 계산의 재료가 된 숫자들로 칠한다
+    # Highlight with the sentence's numbers (1.9% is not in the PDF) + the numbers that were inputs to the calculation
     assert sources["vlo-10k-fy2025:c0239"]["terms_from"] == "Valero's net margin was 1.9%. 2,348 122,687"
     assert sources["vlo-10k-fy2025:document"] == {"kind": "document", "doc_id": "vlo-10k-fy2025",
                                                   "label": "FY2025 10-K cover", "page": 1, "heading": "Cover page",
                                                   "highlights": []}
     assert sources["registry"]["kind"] == "registry"
-    assert client.milvus.asked == [["vlo-10k-fy2025:c0239"]]  # 표지와 registry는 Milvus에 묻지 않는다
+    assert client.milvus.asked == [["vlo-10k-fy2025:c0239"]]  # the cover and registry are not asked of Milvus
 
 
 def test_unknown_company_is_rejected_before_the_agent_runs(client):

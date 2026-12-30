@@ -1,4 +1,4 @@
-"""브리지 테스트: 실제 FY2025 손익계산서로 손으로 푼 숙제와 같은 답이 나와야 한다."""
+"""Bridge tests: the real FY2025 income statement must give the same answer as the homework worked by hand."""
 import copy
 
 import pytest
@@ -25,7 +25,7 @@ def test_earlier_year_from_same_report():
     b = net_income_bridge(FACTS, year=2024)
     assert b["change"] == 7177 - 6856
     restructuring = next(d for d in b["drivers"] if d["item"] == "restructuring")
-    assert restructuring["contribution"] == 0  # 두 해 모두 —
+    assert restructuring["contribution"] == 0  # — in both years
 
 
 def test_bridge_refuses_numbers_that_do_not_add_up():

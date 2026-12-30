@@ -1,13 +1,13 @@
-"""재무제표 표 청크 -> (doc_id, statement, item, period, value) 숫자 테이블.
+"""Financial statement table chunks -> (doc_id, statement, item, period, value) number table.
 
-원칙: 숫자는 LLM이 아니라 코드가 읽고 계산한다. 여기서 뽑은 숫자로 7-2의 브리지(변동 분해)를 만든다.
+Principle: code, not the LLM, reads and calculates numbers. The numbers extracted here build 7-2's bridge (change decomposition).
 
-사용법:
+Usage:
     uv run --project backend python backend/numbers/extract.py --doc amat-10k-fy2025 --doc amat-10k-fy2024
 
-입력: data/chunks/<doc_id>/llamaparse.jsonl 의 표 청크 (LlamaParse 마크다운 표)
-출력: data/numbers.db (SQLite) 의 facts 테이블
-대상: 손익계산서(income_statement), 현금흐름표(cash_flow: 필요한 행만)
+Input: table chunks in data/chunks/<doc_id>/llamaparse.jsonl (LlamaParse markdown tables)
+Output: the facts table in data/numbers.db (SQLite)
+Scope: income statement (income_statement), cash flow statement (cash_flow: only the rows needed)
 """
 
 import argparse
@@ -20,14 +20,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
-from paths import LABEL_MAP, NUMBERS_DB as DB_PATH  # noqa: E402 - bridge.py와 같은 파일 (Phase 11-2)
+from paths import LABEL_MAP, NUMBERS_DB as DB_PATH  # noqa: E402 - same file as bridge.py (Phase 11-2)
 from registry import chunks_path, get_doc  # noqa: E402
 
 YEAR = re.compile(r"^(?:fy\s?)?(20\d{2})$", re.IGNORECASE)
 
-# 손익계산서 원문 라벨 -> 정규화한 키.
-# 키를 따로 두는 이유: 해마다(또는 회사마다) 라벨 표현이 조금씩 달라도 같은 항목으로 비교하려고.
-# 섹션 아래 행은 "섹션: 라벨"로 들어온다 (Basic이 EPS에도, 주식 수에도 있어서).
+# Income statement source label -> normalized key.
+# Why separate keys: so items compare as the same even when wording varies slightly by year (or company).
+# Rows under a section come in as "section: label" (Basic appears under both EPS and share count).
 INCOME_STATEMENT_ITEMS = {
     "Net revenue": "net_revenue",
     "Cost of products sold": "cost_of_products_sold",
@@ -36,8 +36,8 @@ INCOME_STATEMENT_ITEMS = {
     "Operating expenses: Marketing and selling": "marketing_selling",
     "Operating expenses: General and administrative": "general_admin",
     "Operating expenses: Restructuring charges": "restructuring",
-    # FY2024 10-K는 같은 성격의 비용을 이 이름으로 적었다 (2022년 (4) = 이전 충당금 환입).
-    # 같은 키로 묶어야 해마다 비교할 수 있다. 원문 라벨은 label 칸에 그대로 남는다.
+    # The FY2024 10-K used this name for the same kind of expense (2022's (4) = reversal of a prior allowance).
+    # They must share a key to compare across years. The source label stays as is in the label column.
     "Operating expenses: Severance and related charges": "restructuring",
     "Operating expenses: Total operating expenses": "total_operating_expenses",
     "Income from operations": "operating_income",
@@ -50,57 +50,57 @@ INCOME_STATEMENT_ITEMS = {
     "Earnings per share: Diluted": "eps_diluted",
     "Weighted average number of shares: Basic": "shares_basic",
     "Weighted average number of shares: Diluted": "shares_diluted",
-    # --- 다른 회사의 표현 (Phase 9-3, Lam Research). 키는 AMAT 때 정한 것을 공통 항목으로 쓴다 ---
+    # --- Other companies' wording (Phase 9-3, Lam Research). The keys set for AMAT are used as common items ---
     "Revenue": "net_revenue",
     "Net sales": "net_revenue",
     "Total net revenue": "net_revenue",
-    # 매출원가가 여러 줄이면 "Total"이 매출원가다. 나머지는 참고용 키로 따로 둔다 (함정 ②)
+    # When cost of sales has several lines, "Total" is cost of sales. The others get separate reference keys (pitfall ②)
     "Total cost of goods sold": "cost_of_products_sold",
     "Cost of goods sold": "cost_of_goods_sold_before_restructuring",
     "Restructuring charges, net - cost of goods sold": "restructuring_in_cost_of_goods_sold",
     "Cost of revenue": "cost_of_products_sold",
     "Cost of sales": "cost_of_products_sold",
-    # Lam의 "Gross margin"은 달러 금액이다 (AMAT에서는 %). 손익계산서 표의 %가 붙은 값은 따로 거른다 (함정 ③)
+    # Lam's "Gross margin" is a dollar amount (a % at AMAT). Values with % in the income statement table are filtered separately (pitfall ③)
     "Gross margin": "gross_profit",
     "Research and development": "rd_e",
-    # AMAT는 두 줄(marketing_selling, general_admin), Lam은 한 줄. 합쳐진 줄은 sg_a로 받는다
+    # AMAT has two lines (marketing_selling, general_admin), Lam one. A combined line maps to sg_a
     "Selling, general, and administrative": "sg_a",
     "Selling, general and administrative": "sg_a",
     "Restructuring charges, net - operating expenses": "restructuring",
     "Total operating expenses": "total_operating_expenses",
     "Operating income": "operating_income",
     "Other income (expense), net": "other_income_net",
-    "Income tax expense": "tax_provision",  # 괄호(음수)로 적는 회사가 있다: 부호는 검산으로 정한다 (함정 ④)
+    "Income tax expense": "tax_provision",  # some companies write it in parentheses (negative): the arithmetic check decides the sign (pitfall ④)
     "Net income per share: Basic": "eps_basic",
     "Net income per share: Diluted": "eps_diluted",
     "Number of shares used in per share calculations: Basic": "shares_basic",
     "Number of shares used in per share calculations: Diluted": "shares_diluted",
-    # --- Apple (beta feedback, 2026-12). 매출과 원가가 Products/Services 두 줄로 나뉘고 "Total"이 합계다.
-    # 섹션을 뗀 라벨로 찾는다 ("Net sales: Total net sales" -> "Total net sales"). 두 줄은 참고용이라 키를 주지 않는다
+    # --- Apple (beta feedback, 2026-12). Revenue and cost are split into Products/Services lines, and "Total" is the sum.
+    # Matched on the label without its section ("Net sales: Total net sales" -> "Total net sales"). The two lines are for reference and get no key
     "Total net sales": "net_revenue",
     "Total cost of sales": "cost_of_products_sold",
     "Other income/(expense), net": "other_income_net",
     "Income before provision for income taxes": "pretax_income",
     "Shares used in computing earnings per share: Basic": "shares_basic",
     "Shares used in computing earnings per share: Diluted": "shares_diluted",
-    # --- Alphabet (beta feedback round 2, 2026-12). 복수형 Revenues, 비용은 "Costs and expenses:" 섹션 아래.
-    # "Total costs and expenses"는 매출원가까지 더한 합계라 영업비용 키(total_operating_expenses)가 아니다: 키를 주지 않는다
+    # --- Alphabet (beta feedback round 2, 2026-12). Plural Revenues; costs sit under a "Costs and expenses:" section.
+    # "Total costs and expenses" includes cost of revenues, so it is not the operating expense key (total_operating_expenses): no key
     "Revenues": "net_revenue",
     "Cost of revenues": "cost_of_products_sold",
     "Sales and marketing": "marketing_selling",
     "General and administrative": "general_admin",
-    "Basic net income per share": "eps_basic",  # 원문은 "... (Note 12)": clean_label이 주석 번호를 뗀다
+    "Basic net income per share": "eps_basic",  # the source says "... (Note 12)": clean_label strips the note number
     "Diluted net income per share": "eps_diluted",
 }
 
-# 섹션 라벨 행("Operating expenses:", "Cost of sales:")은 그 섹션의 합계 행("Total …")에서 끝난다.
-# Total operating expenses 다음의 Income from operations, Total cost of sales 다음의 Asset impairment loss는 섹션 밖이다
+# A section label row ("Operating expenses:", "Cost of sales:") ends at that section's total row ("Total …").
+# Income from operations after Total operating expenses, and Asset impairment loss after Total cost of sales, are outside the section
 def ends_section(label: str) -> bool:
     return label.lower().startswith("total ")
 
-# 현금흐름표는 행이 40개가 넘는다. 브리지와 질문에 쓰는 행만 고르고 나머지는 조용히 건너뛴다.
-# 섹션 라벨이 여러 겹이라("Cash flows from operating activities:" 아래 "Adjustments ...:")
-# 섹션을 뺀 맨 끝 라벨로 찾는다. 현금흐름표에는 같은 이름의 행이 두 번 나오지 않는다.
+# The cash flow statement has over 40 rows. Only rows used by the bridge and questions are picked; the rest are skipped silently.
+# Section labels nest ("Adjustments ...:" under "Cash flows from operating activities:"),
+# so match on the last label without sections. A cash flow statement never has two rows with the same name.
 CASH_FLOW_ITEMS = {
     "Net income": "net_income",
     "Depreciation and amortization": "depreciation_amortization",
@@ -130,9 +130,9 @@ CASH_FLOW_ITEMS = {
     "Payments for dividends and dividend equivalents": "dividends_paid",
 }
 
-# --- 공통 항목 (Phase 10-1b) ----------------------------------------------------------------
-# 사전에 없는 라벨은 LLM이 이 목록 중 하나로 매핑한다 (label_map.py). 설명은 LLM이 읽는다.
-# 정유사(Valero)처럼 매출총이익 줄이 없고 원가를 나눠 적는 회사를 위해 원가 구성과 영업비용 항목을 더했다
+# --- Common items (Phase 10-1b) ----------------------------------------------------------------
+# Labels not in the dictionary are mapped by the LLM to one of these (label_map.py). The LLM reads the descriptions.
+# Cost components and operating expense items were added for companies like refiners (Valero) that have no gross profit line and split costs
 CANONICAL = {
     "income_statement": {
         "net_revenue": "Total revenue / net sales for the year",
@@ -176,8 +176,8 @@ CANONICAL = {
         "financing_cash_flow": "Net cash used in / provided by financing activities (the total)",
     },
 }
-# 이 키로 매핑하려면 라벨에 이 단어가 있어야 한다. 검산이 못 잡는 실수를 막는다:
-# 판관비와 기타영업비용을 바꿔 붙여도 영업이익 검산은 통과한다 (둘 다 빼는 항목이라서)
+# Mapping to this key requires one of these words in the label. It prevents mistakes the arithmetic check cannot catch:
+# swapping SG&A and other operating expense still passes the operating income check (both are subtracted)
 KEY_HINTS = {
     "net_revenue": r"revenue|sales", "cost_of_products_sold": r"total cost|cost of (sales|revenue|goods|products)",
     "gross_profit": r"gross", "rd_e": r"research", "sg_a": r"selling.*administrative",
@@ -201,23 +201,23 @@ def hint_ok(item: str, label: str) -> bool:
 
 
 PER_SHARE = {"eps_basic", "eps_diluted"}
-RATIOS: set = set()  # %로 적힌 항목 (아직 재무제표에서 읽는 비율은 없다)
+RATIOS: set = set()  # items written in % (no ratios are read from the statements yet)
 SHARES = {"shares_basic", "shares_diluted"}
 
 
 def unit_of(item: str, scale: str) -> str:
-    """scale: 'millions' | 'thousands' (표 위의 "(in thousands ...)"에서 읽는다, 함정 ⑤)."""
+    """scale: 'millions' | 'thousands' (read from "(in thousands ...)" above the table, pitfall ⑤)."""
     if item in PER_SHARE:
         return "USD_per_share"
     return f"shares_{scale}" if item in SHARES else f"USD_{scale}"
 
 
-# "(in thousands, ...)"(AMAT, Lam)도 "(millions of dollars, ...)"(Valero)도 잡는다
+# Catches both "(in thousands, ...)" (AMAT, Lam) and "(millions of dollars, ...)" (Valero)
 SCALE = re.compile(r"\(\s*(?:in\s+)?(thousands|millions|billions)", re.IGNORECASE)
 
 
 def detect_scale(chunks: list[dict], default: str = "millions") -> str:
-    """재무제표 청크의 제목이나 본문, 같은 쪽의 다른 청크에서 '(in thousands'를 찾는다."""
+    """Look for '(in thousands' in the statement chunk's title or body, or in other chunks on the same page."""
     for c in chunks:
         for text in (c.get("heading") or "", c.get("text") or ""):
             if m := SCALE.search(text):
@@ -226,14 +226,14 @@ def detect_scale(chunks: list[dict], default: str = "millions") -> str:
 
 
 def parse_number(cell: str) -> float | None:
-    """표 칸 하나를 숫자로. 숫자가 아니면 None.
+    """One table cell as a number. None if it is not a number.
 
     "$ 28,368" -> 28368   "(792)" -> -792   "—" -> 0   "48.7 %" -> 48.7   "" -> None
     """
     s = cell.replace("$", "").replace(",", "").replace("%", "").replace("\xa0", " ").strip()
-    if s in {"—", "–", "-"}:  # 대시는 "해당 금액 없음" = 0
+    if s in {"—", "–", "-"}:  # a dash means "no amount" = 0
         return 0.0
-    negative = s.startswith("(") and s.endswith(")")  # 회계 표기: 괄호 = 음수
+    negative = s.startswith("(") and s.endswith(")")  # accounting notation: parentheses = negative
     s = s.strip("()").strip()
     try:
         value = float(s)
@@ -255,12 +255,12 @@ def is_separator(cells: list[str]) -> bool:
     return all(set(c) <= set("-: ") for c in cells)
 
 
-DATE_YEAR = re.compile(r"^[A-Z][a-z]+\.? \d{1,2}, (20\d{2})$")  # 'June 29, 2025' (Lam 현금흐름표)
+DATE_YEAR = re.compile(r"^[A-Z][a-z]+\.? \d{1,2}, (20\d{2})$")  # 'June 29, 2025' (Lam cash flow statement)
 ANY_YEAR = re.compile(r"\b(20\d{2})\b")
 
 
 def find_years(cells: list[str]) -> list[int] | None:
-    """헤더 행이면 열마다 연도를 돌려준다.
+    """If this is a header row, return the year for each column.
 
     ['Fiscal Year','2025','2024','2023'] -> [2025, 2024, 2023]
     ['', 'June 29, 2025', 'June 30, 2024', 'June 25, 2023'] -> [2025, 2024, 2023]
@@ -268,8 +268,8 @@ def find_years(cells: list[str]) -> list[int] | None:
     years = [YEAR.match(c.strip()) or DATE_YEAR.match(c.strip()) for c in cells[1:]]
     if years and all(years):
         return [int(m.group(1)) for m in years]
-    # 'Year Ended December 31,<br/>2025' (Valero): 칸 하나에 연도가 딱 하나면 그 칸의 연도다.
-    # 칸마다 세 해가 다 적힌 Lam 모양은 여기서 걸리지 않고 repair_header가 맡는다
+    # 'Year Ended December 31,<br/>2025' (Valero): if a cell holds exactly one year, that is the cell's year.
+    # Lam's shape, with all three years written in every cell, is not caught here; repair_header handles it
     found = [ANY_YEAR.findall(re.sub(r"<[^>]+>", " ", c)) for c in cells[1:]]
     if found and all(len(set(f)) == 1 for f in found):
         return [int(f[0]) for f in found]
@@ -277,18 +277,18 @@ def find_years(cells: list[str]) -> list[int] | None:
 
 
 def repair_header(cells: list[str]) -> tuple[list[int], list[str] | None] | None:
-    """파서가 머리 행과 첫 데이터 행을 한 행으로 합친 경우 (Lam 손익계산서).
+    """When the parser merged the header row and the first data row into one row (Lam income statement).
 
     '| June 29, …, 2025 2024 2023<br/>Revenue | Year Ended<br/>…<br/>$ 18,435,591 | … |'
-    -> 연도 [2025, 2024, 2023]과 되찾은 첫 행 ['Revenue', '$ 18,435,591', …]
+    -> years [2025, 2024, 2023] and the recovered first row ['Revenue', '$ 18,435,591', …]
 
-    칸마다 세 해가 다 적혀 있어서 "이 칸의 연도"는 알 수 없다. 대신 연도가 적힌 순서 = 값 열의 순서로 맞춘다.
-    연도 수와 값 열 수가 다르면 추측하지 않는다 (None).
+    Every cell lists all three years, so "this cell's year" is unknown. Instead, the order of the years = the order of the value columns.
+    If the number of years and value columns differ, do not guess (None).
     """
     if not any("<br/>" in c for c in cells):
         return None
     heads = [c.rsplit("<br/>", 1)[0] if "<br/>" in c else c for c in cells]
-    years = list(dict.fromkeys(int(y) for y in ANY_YEAR.findall(" ".join(heads))))  # 순서 유지, 중복 제거
+    years = list(dict.fromkeys(int(y) for y in ANY_YEAR.findall(" ".join(heads))))  # keep order, drop duplicates
     if len(years) != len(cells) - 1:
         return None
     tails = [c.rsplit("<br/>", 1)[1].strip() if "<br/>" in c else "" for c in cells]
@@ -304,17 +304,17 @@ def clean_label(label: str) -> str:
     return FOOTNOTE.sub("", label)
 
 
-# 열의 기간 (Phase 10-6): 10-Q는 같은 해가 두 번 나온다 ('3개월 2026', '9개월 2026'). 연도만으로는 구분이 안 된다
+# Column periods (Phase 10-6): a 10-Q shows the same year twice ('3 months 2026', '9 months 2026'). The year alone cannot tell them apart
 DURATION = re.compile(r"\b(three|six|nine|twelve)\s+months\b", re.IGNORECASE)
 MONTH_COUNT = {"three": 3, "six": 6, "nine": 9, "twelve": 12}
 COLUMN_DATE = re.compile(r"\b([A-Z][a-z]+)\.?\s+(\d{1,2}),?\s+(20\d{2})\b")
 
 
 def column_info(cell: str, year: int) -> dict:
-    """머리 칸 하나 -> {year, months, end}. 'Nine Months Ended September 30,<br/>2026' -> (2026, 9, '2026-09-30').
+    """One header cell -> {year, months, end}. 'Nine Months Ended September 30,<br/>2026' -> (2026, 9, '2026-09-30').
 
-    기간 말이 없으면 1년(12)이다 (10-K). 결산일은 칸에 연도가 하나뿐일 때만 읽는다: Lam처럼 칸마다 세 해의
-    날짜가 다 적힌 머리에서는 어느 날짜가 이 열의 것인지 알 수 없다 (추측하지 않는다).
+    Without a period length it is one year (12) (10-K). The period end is read only when a cell holds one year: in a header like Lam's,
+    where every cell lists all three years' dates, which date belongs to this column is unknown (no guessing).
     """
     text = re.sub(r"<[^>]+>", " ", cell)
     duration = DURATION.search(text)
@@ -327,22 +327,22 @@ def column_info(cell: str, year: int) -> dict:
     return {"year": year, "months": MONTH_COUNT[duration.group(1).lower()] if duration else 12, "end": end}
 
 
-HEADER_ROWS = 3  # 머리 행은 여러 줄일 수 있다 ('Year Ended' 줄 + 날짜 줄). 그 이상은 머리가 아니다
+HEADER_ROWS = 3  # a header can span several rows (a 'Year Ended' row + a date row). Beyond this it is not a header
 
 
 def table_years(text: str) -> list[int] | None:
-    """표의 머리에서 읽은 연도 (없으면 None)."""
+    """The years read from the table header (None if there are none)."""
     columns = table_columns(text)
     return [c["year"] for c in columns] if columns else None
 
 
 def table_columns(text: str) -> list[dict] | None:
-    """표의 머리에서 읽은 열들 [{year, months, end}] (없으면 None). 쪼개진 표의 다음 청크에 넘겨줄 때 쓴다."""
+    """The columns read from the table header [{year, months, end}] (None if none). Passed on to the next chunk of a split table."""
     return header(text)[0]
 
 
 def fill_right(cells: list[str]) -> list[str]:
-    """머리 행의 빈 칸을 왼쪽 칸 값으로 채운다 (첫 칸, 라벨 열은 그대로). 마크다운에는 병합 셀이 없다."""
+    """Fill empty header cells with the value to their left (the first cell, the label column, stays). Markdown has no merged cells."""
     out, last = list(cells[:1]), ""
     for c in cells[1:]:
         last = c if c.strip() else last
@@ -351,14 +351,14 @@ def fill_right(cells: list[str]) -> list[str]:
 
 
 def header(text: str) -> tuple[list[dict] | None, list[list[str]]]:
-    """(열들, 데이터 행들). 머리 행을 못 찾으면 열은 None이고 모든 행이 데이터 행이다."""
+    """(columns, data rows). If no header row is found, columns is None and every row is a data row."""
     lines = [cells for cells in (split_row(ln) for ln in text.splitlines() if is_table_line(ln))
              if not is_separator(cells)]
     for i, cells in enumerate(lines[:HEADER_ROWS]):
         if years := find_years(cells):
-            # 기간 말('Three Months')은 연도 칸이나 그 위 머리 행에 있다.
-            # 위 행은 병합 셀을 오른쪽으로 채운다: 'Three Months Ended March 31,'이 첫 열에만 적히고 다음 열은
-            # 비어 있으면 둘 다 3개월이다 (Alphabet 10-Q). 채우지 않으면 두 번째 열이 1년(12개월)으로 읽혔다
+            # The period length ('Three Months') is in the year cell or the header row above it.
+            # The row above fills merged cells to the right: if 'Three Months Ended March 31,' is written only in the first column and the next
+            # is empty, both are three months (Alphabet 10-Q). Unfilled, the second column was read as one year (12 months)
             above = [fill_right(row) for row in lines[:i]]
             columns = []
             for j, y in enumerate(years, start=1):
@@ -367,24 +367,24 @@ def header(text: str) -> tuple[list[dict] | None, list[list[str]]]:
                 info["end"] = column_info(cells[j], y)["end"] or info["end"]
                 columns.append(info)
             return columns, lines[i + 1:]
-        if fixed := repair_header(cells):  # 머리 행과 첫 데이터 행이 합쳐진 경우
+        if fixed := repair_header(cells):  # header row and first data row merged
             years, first = fixed
             return [{"year": y, "months": 12, "end": None} for y in years], ([first] if first else []) + lines[i + 1:]
     return None, lines
 
 
 def parse_table(text: str, fallback_years: list | None = None) -> list[dict]:
-    """마크다운 표 하나 -> [{"label", "period", "months", "period_end", "value", "percent"}, ...]
+    """One markdown table -> [{"label", "period", "months", "period_end", "value", "percent"}, ...]
 
-    - 머리 행(처음 몇 줄)에서 연도 열을 찾는다. 못 찾으면 fallback_years(같은 표의 앞 청크)를 쓰고,
-      그것도 없으면 빈 목록 (연도 표가 아니다).
-    - 값이 하나도 없는 행("Operating expenses:")은 섹션 라벨: 아래 행 라벨 앞에 붙인다.
+    - Find the year columns in the header rows (the first few lines). If not found, use fallback_years (the previous chunk of the same table),
+      and without that an empty list (it is not a table by year).
+    - A row with no values ("Operating expenses:") is a section label: it is prefixed to the labels of the rows below.
     """
     columns, data = header(text)
     if columns is None:
         if not fallback_years:
             return []
-        # 앞 청크의 열 (예전 호출은 연도 목록을 넘긴다)
+        # Columns from the previous chunk (older callers pass a list of years)
         columns = [c if isinstance(c, dict) else {"year": c, "months": 12, "end": None} for c in fallback_years]
     section = ""
     rows = []
@@ -393,14 +393,14 @@ def parse_table(text: str, fallback_years: list | None = None) -> list[dict]:
         if not label:
             continue
         numbers = [parse_number(v) for v in values]
-        if all(n is None for n in numbers):  # 섹션 라벨 행
+        if all(n is None for n in numbers):  # section label row
             section = label.rstrip(":") + ":"
             continue
         full_label = f"{section} {label}" if section else label
         for col, value, raw in zip(columns, numbers, values):
             if value is not None:
                 row = {"label": full_label, "period": col["year"], "value": value, "percent": "%" in raw}
-                if col["months"] != 12 or col["end"]:  # 10-K의 예전 모양(연도만)은 그대로 둔다
+                if col["months"] != 12 or col["end"]:  # the old 10-K shape (year only) stays as is
                     row.update(months=col["months"], period_end=col["end"])
                 rows.append(row)
         if ends_section(label):
@@ -408,8 +408,8 @@ def parse_table(text: str, fallback_years: list | None = None) -> list[dict]:
     return rows
 
 
-# 재무제표를 내용으로 찾을 때의 신호. 라벨 사전과 상관없이 회사 공통으로 쓰는 말들이다
-# (사전으로 세면 처음 보는 회사의 표는 못 찾는다: Valero는 매핑되는 라벨이 3개뿐이었다)
+# Signals for finding a financial statement by content. Words common to every company, independent of the label dictionary
+# (counting by dictionary misses a new company's tables: Valero had only 3 labels that mapped)
 SIGNATURES = {
     "income_statement": {
         "revenue": r"^(total )?(net )?(revenues?|sales)\b", "cost": r"\bcost of\b", "operating": r"operating income|income from operations",
@@ -422,20 +422,20 @@ SIGNATURES = {
         "end": r"end of (the )?(year|period)|ending balance",
     },
 }
-# 표의 마지막 줄 신호. 이게 보이면 표가 끝났다: 다음 쪽을 이어 붙이지 않는다
+# Last-line signals of a table. Seeing one means the table has ended: do not append the next page
 END_SIGNATURE = {"income_statement": "shares", "cash_flow": "end"}
-# 이 신호가 모두 있어야 후보다. MD&A 요약표도 매출과 영업이익은 있지만 주식 수까지는 없다
+# All these signals are required for a candidate. An MD&A summary table has revenue and operating income but no share count
 REQUIRED_SIGNATURES = {"income_statement": {"revenue", "net_income", "per_share", "shares"},
                        "cash_flow": {"operating", "capex", "net_income"}}
 
 
 def find_by_content(chunks: list[dict], statement: str) -> list[dict]:
-    """제목으로 못 찾았을 때: 재무제표다운 말이 가장 많은 쪽의 표들 (Lam, Valero는 제목 자리를 단위 줄이 차지했다).
+    """When the title does not find it: the tables on the page with the most statement-like words (for Lam and Valero a unit line took the title's place).
 
-    주석의 EPS 표나 MD&A 요약표도 'Net income'과 'per share'를 갖고 있다. 그래서 표 하나가 아니라
-    쪽(page) 단위로 신호를 세고, 필수 신호가 다 있는 쪽 중 가장 많은 쪽을 고른다. 마지막 판정은 검산이 한다.
+    EPS tables in the notes and MD&A summary tables also have 'Net income' and 'per share'. So signals are counted per page,
+    not per table, and among pages with every required signal the one with the most wins. The arithmetic check makes the final call.
     """
-    if isinstance(statement, dict):  # 예전 호출: 라벨 사전을 넘기던 때 (Phase 9)
+    if isinstance(statement, dict):  # old call: back when a label dictionary was passed (Phase 9)
         statement = "cash_flow" if statement is CASH_FLOW_ITEMS else "income_statement"
     signatures = SIGNATURES[statement]
     by_page: dict[int, set] = {}
@@ -444,7 +444,7 @@ def find_by_content(chunks: list[dict], statement: str) -> list[dict]:
         if c["type"] != "table" or c.get("section", "body") != "body":
             continue
         labels = set()
-        for r in parse_table(c["text"]):  # 'Net income per share: Basic'은 전체로, 'Cost of sales: Revenues'는 끝으로 맞는다
+        for r in parse_table(c["text"]):  # 'Net income per share: Basic' matches whole, 'Cost of sales: Revenues' by its end
             labels |= {r["label"], r["label"].split(": ")[-1]}
         hits = {name for name, pattern in signatures.items()
                 if any(re.search(pattern, lab, re.IGNORECASE) for lab in labels)}
@@ -453,32 +453,32 @@ def find_by_content(chunks: list[dict], statement: str) -> list[dict]:
             row_count[c["page"]] = row_count.get(c["page"], 0) + len(labels)
 
     def run_from(page: int) -> tuple[list[int], set]:
-        # 표의 마지막 줄(현금흐름표: 기말 현금, 손익계산서: 주식 수)이 아직 안 나왔으면 다음 쪽으로 이어진다
-        # (Lam 현금흐름표의 재무활동 부분). 끝난 표 뒤의 쪽(포괄손익계산서 등)은 붙이지 않는다
+        # If the table's last line (cash flow: ending cash; income statement: share count) has not appeared yet, it continues on the next page
+        # (the financing section of Lam's cash flow statement). Pages after a finished table (comprehensive income, etc.) are not appended
         pages, have = [page], set(by_page[page])
         while END_SIGNATURE[statement] not in have and pages[-1] + 1 in by_page:
             pages.append(pages[-1] + 1)
             have |= by_page[pages[-1]]
         return pages, have
 
-    # 필수 신호는 이어지는 쪽까지 합쳐서 본다: Lam은 첫 쪽에 투자활동 합계도, 재무활동도 없다
+    # Required signals are counted across continuation pages too: Lam's first page has neither the investing total nor financing
     runs = {p: run_from(p) for p in by_page}
     candidates = {p: r for p, r in runs.items() if REQUIRED_SIGNATURES[statement] <= r[1]}
     if not candidates:
         return []
-    # 신호 수가 같으면 행이 많은 쪽 (요약표보다 본표가 길다), 그것도 같으면 앞쪽
+    # With equal signal counts, the page with more rows (the main table is longer than a summary), then the earlier page
     best = max(candidates, key=lambda p: (len(candidates[p][1]), sum(row_count[q] for q in candidates[p][0]), -p))
     run = candidates[best][0]
-    # 그 쪽들의 표는 전부: 쪼개진 표의 뒤 청크는 머리 행(연도)이 없어서 위에서 세지 못했다
+    # All tables on those pages: later chunks of a split table have no header row (years), so they were not counted above
     return [c for c in chunks if c["page"] in run and c["type"] == "table" and c.get("section", "body") == "body"]
 
 
 def find_statement_chunks(chunks: list[dict], heading: str | tuple, statement: str | None = None) -> list[dict]:
-    """제목이 heading인 표 청크들.
+    """Table chunks whose title is heading.
 
-    표가 행 단위로 쪼개졌을 수 있고, 다음 페이지로 이어질 수도 있다 ("— (Continued)").
-    첫 페이지부터 페이지가 끊기지 않고 이어지는 동안의 청크를 전부 돌려준다.
-    (재무제표 본표만 잡고, 한참 뒤 주석에 같은 제목이 나와도 섞이지 않게)
+    A table may be split by rows and may continue onto the next page ("— (Continued)").
+    Return every chunk from the first page for as long as the pages continue without a break.
+    (So only the main statement is caught, and the same title appearing much later in the notes does not mix in)
     """
     headings = (heading,) if isinstance(heading, str) else heading
     matches = [c for c in chunks
@@ -502,15 +502,15 @@ HEADINGS = {
     "cash_flow": ("STATEMENTS OF CASH FLOWS",),
 }
 HAND_ITEMS = {"income_statement": INCOME_STATEMENT_ITEMS, "cash_flow": CASH_FLOW_ITEMS}
-# 현금흐름표는 섹션이 여러 겹이라 맨 끝 라벨로 찾는다. 손익계산서는 전체 라벨로:
-# Valero는 'Depreciation and amortization expense'가 매출원가 안(3,095)과 밖(63)에 두 번 나온다
+# The cash flow statement nests sections, so match on the last label. The income statement uses the full label:
+# Valero's 'Depreciation and amortization expense' appears twice, inside cost of sales (3,095) and outside it (63)
 BY_LAST_LABEL = {"income_statement": False, "cash_flow": True}
-# 한 표에 여러 줄이 올 수 있는 키. 줄마다 cost_component_1, _2 ...로 따로 저장한다 (검산에서 더한다)
+# Keys that can have several lines in one table. Each line is stored separately as cost_component_1, _2 ... (summed in the check)
 MULTI = {"cost_component"}
 
 
 def col(f: dict) -> tuple[int, int]:
-    """숫자 하나가 속한 열: (회계연도, 개월 수). 10-K는 (2025, 12), 10-Q는 (2026, 3)과 (2026, 9)가 따로다."""
+    """The column a number belongs to: (fiscal year, months). A 10-K is (2025, 12); a 10-Q has (2026, 3) and (2026, 9) separately."""
     return f["period"], f.get("months") or 12
 
 
@@ -519,18 +519,18 @@ def col_name(c: tuple[int, int]) -> str:
 
 
 def read_statement(chunks: list[dict], statement: str, fiscal_year: int | None = None) -> list[dict]:
-    """재무제표 하나의 행들 (아직 키를 붙이기 전). 행 = {label, period, months, value, percent, page, chunk_id, scale}.
+    """The rows of one statement (before keys are attached). Row = {label, period, months, value, percent, page, chunk_id, scale}.
 
-    period = 회계연도. 머리의 연도는 결산일의 달력 연도라서, 회계연도가 달력과 다른 회사의 10-Q는 다르다
-    (Lam의 2026년 9월 분기 = FY2027). fiscal_year(문서의 회계연도)를 주면 가장 최근 열을 그 해로 맞춘다.
+    period = fiscal year. The header year is the calendar year of the period end, so for 10-Qs of companies whose fiscal year differs from the calendar it differs
+    (Lam's September 2026 quarter = FY2027). Given fiscal_year (the document's fiscal year), the latest column is aligned to that year.
     """
     found = find_statement_chunks(chunks, HEADINGS[statement], statement)
     scale = detect_scale(found + [c for c in chunks if c["page"] in {f["page"] for f in found}])
     rows, columns = [], None
-    for chunk in found:  # 청크 순서 = 표의 순서. 쪼개진 뒤 청크는 앞 청크의 열을 이어받는다
+    for chunk in found:  # chunk order = table order. Later chunks of a split table inherit the previous chunk's columns
         columns = table_columns(chunk["text"]) or columns
         for row in parse_table(chunk["text"], fallback_years=columns):
-            # lookup: 키를 찾을 때 쓰는 라벨. 저장하는 label은 원문 그대로 (섹션까지)
+            # lookup: the label used to find the key. The stored label is the source as is (with sections)
             lookup = row["label"].split(": ")[-1] if BY_LAST_LABEL[statement] else row["label"]
             rows.append({**row, "lookup": lookup, "page": chunk["page"], "chunk_id": chunk["chunk_id"], "scale": scale})
     if fiscal_year and rows:
@@ -542,25 +542,25 @@ def read_statement(chunks: list[dict], statement: str, fiscal_year: int | None =
 
 def map_rows(rows: list[dict], doc_id: str, statement: str, items: dict[str, str],
              trusted: set[str] | frozenset = frozenset()) -> tuple[list[dict], dict[str, dict], list[str]]:
-    """행에 키를 붙인다. (facts, 키가 없는 행 {라벨: {연도: 값}}, 충돌 오류).
+    """Attach keys to rows. (facts, rows without a key {label: {year: value}}, conflict errors).
 
-    trusted: 사람이 확인한 라벨(코드의 사전). 사전 밖의 라벨 두 개가 같은 키에 다른 값을 주면 충돌이다:
-    LLM이 'VIE 설비투자'와 '본사 설비투자'를 둘 다 capital_expenditures라고 하면 하나가 조용히 사라진다.
+    trusted: labels a person checked (the code's dictionary). Two labels outside the dictionary giving the same key different values is a conflict:
+    if the LLM calls both 'VIE capital expenditures' and 'corporate capital expenditures' capital_expenditures, one silently disappears.
     """
     facts, lookups, unknown, components = [], [], {}, {}
     for row in rows:
         lookup = row.get("lookup", row["label"])
         item = items.get(lookup)
         if item is None and ": " in lookup and len(lookup.split(": ", 1)[1].split()) >= 2:
-            # 청크가 쪼개질 때 앞 청크의 섹션 줄이 반복되어 붙은 경우 (Valero c0240, 10-Q c0011:
+            # When a split chunk repeats the previous chunk's section line (Valero c0240, 10-Q c0011:
             # 'Cost of sales: Less: Net income (loss) attributable to noncontrolling interests').
-            # 섹션을 뗀 라벨이 아는 라벨이면 그것으로. 'Basic' 같은 한 단어는 하지 않는다: 어느 표의 Basic인지 모른다.
-            # 틀리게 붙으면 검산(영업이익, 순이익)이 잡는다
+            # if the label without the section is a known label, use it. Not for one word like 'Basic': which table's Basic is unknown.
+            # A wrong match is caught by the checks (operating income, net income)
             item = items.get(lookup.split(": ", 1)[1])
         if item is None:
             unknown.setdefault(lookup, {})[col_name(col(row))] = row["value"]
             continue
-        if row["percent"] and item not in RATIOS:  # 금액 항목에 %가 붙어 있으면 다른 표다 (함정 ③)
+        if row["percent"] and item not in RATIOS:  # an amount item with % attached is a different table (pitfall ③)
             continue
         if item in MULTI:
             item = f"{item}_{components.setdefault(lookup, len(components) + 1)}"
@@ -582,7 +582,7 @@ def map_rows(rows: list[dict], doc_id: str, statement: str, items: dict[str, str
                 conflicts.append(f"{doc_id} {col_name(col(f))} {f['item']}: two rows "
                                  f"('{other_lookup}' {other['value']:,.0f}, '{lookup}' {f['value']:,.0f})")
         seen[(f["item"], col(f))] = (f, lookup)
-    # 표가 쪼개지며 머리 행이 반복되면 같은 숫자가 두 번 나올 수 있다: (item, 열)로 하나만 남긴다
+    # A split table repeating its header can show the same number twice: keep one per (item, column)
     unique = {(f["item"], col(f)): f for f in facts}
     return list(unique.values()), unknown, sorted(set(conflicts))
 
@@ -606,9 +606,9 @@ def extract_cash_flow(chunks: list[dict], doc_id: str, items: dict[str, str] | N
     return extract_statement(chunks, doc_id, "cash_flow", items)[0]
 
 
-# 부호를 정하는 검산: (항목, 결과, [(부호, 항목)...]). 이 항목을 뒤집어야만 맞으면 뒤집는다.
-# 라벨로 추측하지 않는다: 'Provision for (benefit from) income taxes'처럼 정말 음수(환급)인 해도 있다.
-# 저장 규칙: 세금, 이자 = 비용이면 양수 (AMAT 방식). 비지배지분 = 그 몫의 이익이면 양수
+# Checks that decide signs: (item, result, [(sign, item)...]). Flip this item only if flipping is the only way it adds up.
+# No guessing from labels: in some years, as in 'Provision for (benefit from) income taxes', it really is negative (a benefit).
+# Storage rule: taxes and interest are positive when they are expenses (AMAT's convention). Noncontrolling interests are positive when that share is a profit
 SIGN_RULES = [
     ("tax_provision", "net_income", [(1, "pretax_income"), (-1, "tax_provision")]),
     # Valero: 'Interest and debt expense' (556) -> 556
@@ -634,44 +634,44 @@ def normalize_signs(facts: list[dict], tolerance: float = 1.0) -> list[dict]:
 
             if abs(computed() - val(total)) > tolerance:
                 v[(item, period)]["value"] = -v[(item, period)]["value"] + 0.0
-                if abs(computed() - val(total)) > tolerance:  # 뒤집어도 안 맞으면 원래대로: 검산이 알린다
+                if abs(computed() - val(total)) > tolerance:  # if flipping does not fix it either, leave it: the check reports it
                     v[(item, period)]["value"] = -v[(item, period)]["value"] + 0.0
     return facts
 
 
 def normalize_tax_sign(facts: list[dict], tolerance: float = 1.0) -> list[dict]:
-    """예전 이름 (테스트가 쓴다)."""
+    """Old name (used by tests)."""
     return normalize_signs(facts, tolerance)
 
 
-# --- 검산 (합계 = 항목들의 합) ----------------------------------------------
+# --- Checks (total = sum of items) ----------------------------------------------
 
 OPEX = ["rd_e", "marketing_selling", "general_admin", "sg_a", "restructuring",
         "impairment", "depreciation_amortization", "other_operating_expenses"]
-# (결과 항목, [(부호, 항목), ...]): 결과 = 부호를 붙인 항목들의 합
+# (result item, [(sign, item), ...]): result = signed sum of the items
 INCOME_STATEMENT_CHECKS = [
     ("gross_profit", [(1, "net_revenue"), (-1, "cost_of_products_sold")]),
     ("cost_of_products_sold", [(1, "cost_of_goods_sold_before_restructuring"),
                               (1, "restructuring_in_cost_of_goods_sold")]),
-    ("cost_of_products_sold", [(1, "cost_components")]),  # Valero: 매출원가 안의 네 줄
+    ("cost_of_products_sold", [(1, "cost_components")]),  # Valero: the four lines inside cost of sales
     ("total_operating_expenses", [(1, i) for i in OPEX]),
-    # 매출총이익 줄이 없는 회사도 검산할 수 있게 매출에서 바로 내려온다. AMAT, Lam에서도 성립한다
+    # Comes straight down from revenue so companies without a gross profit line can be checked too. Holds for AMAT and Lam as well
     ("operating_income", [(1, "net_revenue"), (-1, "cost_of_products_sold")] + [(-1, i) for i in OPEX]),
     ("pretax_income", [(1, "operating_income"), (-1, "interest_expense"), (1, "other_income_net")]),
     ("net_income", [(1, "pretax_income"), (-1, "tax_provision")]),
     ("net_income_attributable", [(1, "net_income"), (-1, "noncontrolling_interests")]),
 ]
-# 없는 해(또는 그 회사)에는 행 자체가 없을 수 있다 -> 0으로 본다.
-# 0으로 봐도 안전한 이유: 합계를 함께 검사하니까, 있어야 할 행이 빠지면 합계가 어긋나서 잡힌다
+# A year (or company) without it may have no row at all -> treated as 0.
+# Why 0 is safe: the total is checked too, so a missing row that should be there throws the total off and gets caught
 OPTIONAL = set(OPEX) | {"interest_expense", "restructuring_in_cost_of_goods_sold", "noncontrolling_interests"}
-# 이 검산은 구성 항목이 하나도 없으면 건너뛴다 (AMAT는 매출원가를 한 줄로만 적는다)
+# This check is skipped when there are no component items (AMAT writes cost of sales on one line only)
 SKIP_IF_NO_PARTS = {"cost_of_products_sold"}
-# 이 검산은 결과 줄이 없으면 건너뛴다 (Valero에는 매출총이익, 영업비용 합계 줄이 없다)
+# This check is skipped when the result line is missing (Valero has no gross profit or total operating expense line)
 SKIP_IF_NO_TOTAL = {"gross_profit", "total_operating_expenses", "net_income_attributable"}
 
 
 def check_cross_statement(facts: list[dict], tolerance: float = 1.0) -> list[str]:
-    """손익계산서와 현금흐름표의 순이익이 같은가. 다르면 둘 중 하나를 잘못 읽은 것이다."""
+    """Is net income the same on the income statement and the cash flow statement. If not, one of them was read wrong."""
     ni = {}
     for f in facts:
         if f["item"] == "net_income":
@@ -685,11 +685,11 @@ def check_cross_statement(facts: list[dict], tolerance: float = 1.0) -> list[str
 
 
 def check_income_statement(facts: list[dict], tolerance: float = 1.0) -> list[str]:
-    """검산이 틀린 곳을 문자열 목록으로. 반올림 때문에 1(백만 달러)까지는 허용한다."""
+    """Where the checks fail, as a list of strings. Allows up to 1 (million dollars) for rounding."""
     facts = [f for f in facts if f.get("statement", "income_statement") == "income_statement"]
     values = {(f["doc_id"], col(f), f["item"]): f["value"] for f in facts}
     errors = []
-    for doc_id, period in sorted({(f["doc_id"], col(f)) for f in facts}):  # period = 열 (연도, 개월 수)
+    for doc_id, period in sorted({(f["doc_id"], col(f)) for f in facts}):  # period = column (year, months)
         components = [v for (d, p, i), v in values.items() if d == doc_id and p == period
                       and i.startswith("cost_component_")]
 
@@ -715,17 +715,17 @@ def check_income_statement(facts: list[dict], tolerance: float = 1.0) -> list[st
                 errors.append(f"{doc_id} {col_name(period)} {total}: missing {', '.join(missing)}")
                 continue
             computed = sum(sign * v for (sign, _), v in zip(parts, part_values))
-            # 반올림한 숫자를 여러 개 더하면 오차도 쌓인다: 항목이 많은 검산은 조금 더 허용한다
+            # Adding many rounded numbers accumulates error: checks with many items allow a little more
             allowed = max(tolerance, tolerance * len(parts) / 2)
             if abs(computed - expected) > allowed:
                 errors.append(f"{doc_id} {col_name(period)} {total}: reported {expected:,.0f} vs computed {computed:,.0f}")
     return errors
 
 
-# --- 저장 ---------------------------------------------------------------------
+# --- Storage ---------------------------------------------------------------------
 
-# period = 회계연도, months = 그 숫자가 덮는 기간 (12 = 1년, 3/6/9 = 10-Q의 분기·누적), period_end = 열의 결산일.
-# 10-Q에는 같은 해가 두 번 나온다 ('3개월 2026', '9개월 2026'): 열쇠에 months가 없으면 하나가 조용히 사라진다
+# period = fiscal year, months = the span the number covers (12 = a year, 3/6/9 = a 10-Q's quarter or year-to-date), period_end = the column's period end.
+# A 10-Q shows the same year twice ('3 months 2026', '9 months 2026'): without months in the key, one silently disappears
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS facts (
     doc_id     TEXT NOT NULL,
@@ -746,10 +746,10 @@ COLUMNS = "doc_id, statement, item, label, period, months, period_end, value, un
 
 
 def connect_facts(db_path: Path = DB_PATH) -> sqlite3.Connection:
-    """표가 없으면 만들고, 예전 모양(months 없음)이면 옮긴다.
+    """Create the table if missing, and migrate it if it has the old shape (no months).
 
-    SQLite는 기본 키(PRIMARY KEY)를 ALTER로 못 바꾼다. 그래서 새 표를 만들어 옛 행을 복사하고 바꿔 끼운다.
-    옛 행은 모두 10-K의 1년 숫자라서 months = 12다. 한 트랜잭션: 중간에 실패하면 옛 표가 그대로 남는다.
+    SQLite cannot change a PRIMARY KEY with ALTER. So create a new table, copy the old rows, and swap it in.
+    Old rows are all one-year 10-K numbers, so months = 12. One transaction: if it fails midway, the old table stays.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
@@ -768,7 +768,7 @@ def connect_facts(db_path: Path = DB_PATH) -> sqlite3.Connection:
 def save(facts: list[dict], db_path: Path = DB_PATH) -> None:
     rows = [{**f, "months": f.get("months") or 12, "period_end": f.get("period_end")} for f in facts]
     with closing(connect_facts(db_path)) as conn, conn:
-        # 같은 문서를 다시 추출하면 덮어쓴다 (INSERT OR REPLACE). 칸 이름을 적는다: 칸이 늘어도 깨지지 않게
+        # Re-extracting the same document overwrites (INSERT OR REPLACE). Columns are named so it does not break when columns are added
         conn.executemany(
             f"INSERT OR REPLACE INTO facts ({COLUMNS}) VALUES "
             "(:doc_id, :statement, :item, :label, :period, :months, :period_end, :value, :unit, :page, :chunk_id)",
@@ -777,14 +777,14 @@ def save(facts: list[dict], db_path: Path = DB_PATH) -> None:
 
 
 def replace_facts(doc_id: str, facts: list[dict], db_path: Path = DB_PATH) -> None:
-    """업로드 파이프라인용: 이 문서의 숫자를 지우고 다시 넣는다 (INSERT OR REPLACE만으로는 옛 행이 남는다)."""
+    """For the upload pipeline: delete this document's numbers and insert them again (INSERT OR REPLACE alone leaves old rows)."""
     with closing(connect_facts(db_path)) as conn, conn:
         conn.execute("DELETE FROM facts WHERE doc_id = ?", (doc_id,))
     if facts:
         save(facts, db_path)
 
 
-# 이 항목이 없으면 '조용한 누락'이다: 검산은 있는 숫자끼리만 맞춰 보므로, 통째로 빠진 표는 못 잡는다
+# Missing these items is a 'silent gap': the checks only compare numbers that are present, so a whole missing table goes unnoticed
 REQUIRED = {
     "income_statement": ["net_revenue", "operating_income", "pretax_income", "tax_provision", "net_income",
                          "eps_diluted", "shares_diluted"],
@@ -793,21 +793,21 @@ REQUIRED = {
 
 
 def check_coverage(facts: list[dict]) -> list[str]:
-    """꼭 있어야 할 항목이 가장 최근 두 해에 있는가 (브리지와 대시보드가 두 해를 비교한다)."""
+    """Are the required items present in the latest two years (the bridge and dashboard compare two years)."""
     gaps = []
     for statement, items in REQUIRED.items():
         mine = [f for f in facts if f["statement"] == statement]
         if not mine:
             gaps.append(f"{statement.replace('_', ' ')} not found")
             continue
-        # 기간 길이마다 가장 최근 두 해 (10-K: 12개월, 10-Q: 3개월과 9개월. 10-Q 현금흐름표는 누적만 있다)
+        # The latest two years for each period length (10-K: 12 months; 10-Q: 3 and 9 months. A 10-Q cash flow statement has year-to-date only)
         columns = []
         for months in sorted({col(f)[1] for f in mine}):
             columns += sorted({col(f) for f in mine if col(f)[1] == months})[-2:]
         have = {(f["item"], col(f)) for f in mine}
         if statement == "income_statement" and not any(f["item"].startswith("shares_") for f in mine):
-            # 주식 수를 손익계산서가 아니라 주석에만 적는 회사가 있다 (Alphabet: Note 12). 표에 주식 수 줄이
-            # 하나도 없으면 빠진 게 아니라 그 회사의 표 모양이다. 한 줄이라도 있는데 희석이 빠지면 그때는 빠진 것
+            # Some companies report share counts only in the notes, not on the income statement (Alphabet: Note 12). With no share count line
+            # in the table at all, it is not missing but that company's table shape. If there is at least one line and diluted is missing, then it is missing
             items = [i for i in items if not i.startswith("shares_")]
         missing = [f"{i} {col_name(c)}" for i in items for c in columns if (i, c) not in have]
         if missing:
@@ -815,9 +815,9 @@ def check_coverage(facts: list[dict]) -> list[str]:
     return gaps
 
 
-# --- 처음 보는 라벨: LLM 매핑 (Phase 10-1b, decision 043) ------------------------------------
-# LLM은 '이 라벨은 어느 키인가'만 답한다. 숫자는 코드가 표에서 읽고, 받아들일지는 검산이 정한다.
-# 받아들인 매핑은 파일에 남는다: 다음 문서부터는 LLM 없이 같은 라벨을 읽고, 사람이 열어 볼 수 있다
+# --- Labels never seen before: LLM mapping (Phase 10-1b, decision 043) ------------------------------------
+# The LLM only answers 'which key is this label'. Code reads the numbers from the table, and the checks decide whether to accept.
+# Accepted mappings are saved to a file: from the next document the same label is read without the LLM, and a person can open it
 LABEL_MAP_PATH = LABEL_MAP
 STATEMENTS = ("income_statement", "cash_flow")
 
@@ -836,7 +836,7 @@ def save_label_map(learned: dict[str, dict[str, str]], path: Path = LABEL_MAP_PA
 
 
 def extract_all(chunks: list[dict], doc_id: str, learned: dict[str, dict[str, str]], fiscal_year: int | None = None):
-    """두 재무제표를 읽는다. 사람의 사전이 먼저, 그다음 배운 매핑. (facts, {재무제표: 모르는 행}, 충돌)."""
+    """Read both statements. The human dictionary first, then learned mappings. (facts, {statement: unknown rows}, conflicts)."""
     facts, unknown, conflicts = [], {}, []
     for statement in STATEMENTS:
         items = {**learned.get(statement, {}), **HAND_ITEMS[statement]}
@@ -848,7 +848,7 @@ def extract_all(chunks: list[dict], doc_id: str, learned: dict[str, dict[str, st
 
 
 def evaluate(facts: list[dict], conflicts: list[str] = ()) -> tuple[list[str], list[str]]:
-    """(검산 오류, 빠진 항목)."""
+    """(check errors, missing items)."""
     gaps = check_coverage(facts)
     if not any(f["statement"] == "income_statement" for f in facts):
         return ["income statement not found"], gaps
@@ -856,11 +856,11 @@ def evaluate(facts: list[dict], conflicts: list[str] = ()) -> tuple[list[str], l
 
 
 def screen(proposals: dict[str, dict[str, str | None]]) -> tuple[dict, list[str]]:
-    """LLM의 제안 중 받아들일 수 있는 것만. (받은 매핑, 거절 사유).
+    """Only the LLM's suggestions that can be accepted. (accepted mappings, rejection reasons).
 
-    - 그 재무제표의 키 목록에 있는 키만
-    - 라벨에 그 키다운 단어가 있어야 한다 (KEY_HINTS). 검산이 못 잡는 맞바꿈을 막는다
-    - 한 키에 라벨 두 개는 안 된다 (cost_component만 예외)
+    - only keys in that statement's key list
+    - the label must contain a word fitting the key (KEY_HINTS). Prevents swaps the checks cannot catch
+    - no two labels for one key (except cost_component)
     """
     accepted, rejected = {s: {} for s in STATEMENTS}, []
     for statement, mapping in proposals.items():
@@ -885,11 +885,11 @@ def screen(proposals: dict[str, dict[str, str | None]]) -> tuple[dict, list[str]
 
 def extract_document(doc_id: str, chunks: list[dict], mapper=None, label_map_path: Path = LABEL_MAP_PATH,
                      fiscal_year: int | None = None) -> tuple[list[dict], list[str], list[str]]:
-    """손익계산서와 현금흐름표를 뽑고 검사한다. (숫자들, 검산 오류, 빠진 항목).
+    """Extract and check the income statement and cash flow statement. (numbers, check errors, missing items).
 
-    검산 오류 = 숫자가 틀렸다 -> 저장하지 않는다. 빠진 항목 = 있는 숫자는 맞다 -> 저장하고 경고한다.
-    mapper(statement, rows, keys) -> {라벨: 키 또는 None}: 검사에 걸리고 모르는 라벨이 있을 때만 부른다.
-    LLM 매핑은 검산과 빠진 항목 검사를 모두 통과해야 받아들이고, 그때만 label_map.json에 남긴다.
+    Check errors = numbers are wrong -> not stored. Missing items = the numbers present are right -> stored with a warning.
+    mapper(statement, rows, keys) -> {label: key or None}: called only when a check fails and there are unknown labels.
+    LLM mappings are accepted only if they pass both the checks and the missing-item check, and only then saved to label_map.json.
     """
     learned = load_label_map(label_map_path)
     facts, unknown, conflicts = extract_all(chunks, doc_id, learned, fiscal_year)
@@ -930,7 +930,7 @@ def stored_facts(doc_id: str, db_path: Path = DB_PATH) -> list[dict]:
 
 
 def compare_facts(old: list[dict], new: list[dict]) -> dict:
-    """다시 추출하기 전에: 저장된 숫자와 새로 읽은 숫자가 같은가. 열쇠 = (재무제표, 항목, 연도, 개월 수)."""
+    """Before re-extracting: are the stored numbers and the newly read numbers the same. Key = (statement, item, year, months)."""
     key = lambda f: (f["statement"], f["item"], f["period"], f.get("months") or 12)  # noqa: E731
     a, b = {key(f): f["value"] for f in old}, {key(f): f["value"] for f in new}
     changed = sorted(k for k in a.keys() & b.keys() if abs(a[k] - b[k]) > 1e-9)
@@ -973,7 +973,7 @@ def main():
             for k in (d["gone"] + d["new"])[:10]:
                 print(f"  [{'gone' if k in d['gone'] else 'new'}] {k}")
             continue
-        if errors:  # 파이프라인과 같은 규칙: 검산이 틀린 숫자는 저장하지 않는다
+        if errors:  # same rule as the pipeline: numbers that fail the checks are not stored
             print(f"not saved: {doc_id}")
             continue
         replace_facts(doc_id, facts)

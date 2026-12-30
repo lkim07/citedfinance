@@ -51,7 +51,7 @@ def main() -> None:
     for row in load(ROOT / "evals" / "agent_questions.jsonl"):
         companies = [c for c in row.get("companies", []) if c in SAMPLES] or SAMPLES
         on.append((score(row["question"], companies), row["id"], row["question"]))
-    for row in load(ROOT / "evals" / "ontopic_short.jsonl"):  # 사용자가 실제로 칠 법한 짧은 질문
+    for row in load(ROOT / "evals" / "ontopic_short.jsonl"):  # short questions users would actually type
         on.append((score(row["question"], [row["company"]]), row["id"], row["question"]))
     off = [(score(row["question"], SAMPLES), row["id"], row["question"])
            for row in load(ROOT / "evals" / "offtopic_questions.jsonl")]
@@ -72,7 +72,7 @@ def main() -> None:
         print(f"  {t:.2f}     {sum(s < t for s, _, _ in on):3}/{len(on)}          {sum(s >= t for s, _, _ in off):3}/{len(off)}")
     lo, hi = off[0][0], on[0][0]
     if lo < hi:
-        # 빈틈의 아래쪽 1/3: 진짜 질문을 잘못 막는 쪽이 더 나쁘다
+        # The lower third of the gap: wrongly blocking real questions is worse
         print(f"\nthe groups do not overlap: suggest RELEVANCE_MIN={lo + (hi - lo) / 3:.2f} (gap {lo:.3f} .. {hi:.3f})")
     else:
         print("\nthe groups overlap: pick the threshold from the table (refuse no on-topic question)")

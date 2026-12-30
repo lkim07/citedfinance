@@ -6,7 +6,7 @@ Generated PDFs, a temporary database and a fake worker: no LlamaParse, model or 
 import pytest
 
 pytest.importorskip("fastapi")
-pytest.importorskip("multipart")  # FastAPI가 파일 업로드(폼) 처리에 쓴다
+pytest.importorskip("multipart")  # FastAPI uses it for file uploads (forms)
 pymupdf = pytest.importorskip("pymupdf")
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -31,8 +31,8 @@ def cover_pdf(form="Form 10-K", fy_line="For the fiscal year ended June 29, 2025
     return data
 
 
-# 로그인 대신 (Phase 11-3): 이 사용자로 바꿔 끼운다. 폴더는 이 사람의 것으로 바로 넣는다
-# (API로 만들면 id 앞에 'u1-'이 붙는다: test_company_folder_rules)
+# Instead of signing in (Phase 11-3): swap in this user. Folders are put in directly as this person's
+# (created through the API, the id would get a 'u1-' prefix: test_company_folder_rules)
 USER = {"id": 1, "email": "owner@example.com", "name": None, "plan": "free", "is_admin": False}
 
 
@@ -53,7 +53,7 @@ class FakeWorker:
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "app.db")
     monkeypatch.setattr(uploads, "DATA", tmp_path)
-    monkeypatch.setattr(storage, "BACKEND", storage.LocalStorage(tmp_path))  # PDF도 임시 폴더로 (11-2b)
+    monkeypatch.setattr(storage, "BACKEND", storage.LocalStorage(tmp_path))  # PDFs go to a temp folder too (11-2b)
     main.STATE["deps"] = Deps(embedder=None, milvus=None, llm=None, model="m", router_model="m",
                               collection="test", registry=[])
     uploads.WORKER["worker"] = FakeWorker()
@@ -74,7 +74,7 @@ def upload(client, data, company="lrcx", **form):
 
 def test_company_folder_rules(client):
     r = client.post("/companies", json={"company_id": "lam", "name": "Lam"})
-    assert r.status_code == 201 and r.json()["company_id"] == "u1-lam"  # 사람마다 다른 id: 'lam'이 겹치지 않는다
+    assert r.status_code == 201 and r.json()["company_id"] == "u1-lam"  # ids differ per person: 'lam' does not collide
     assert r.json()["shared"] is False and r.json()["read_only"] is False
     assert client.post("/companies", json={"company_id": "lam", "name": "Lam"}).status_code == 409
     assert client.post("/companies", json={"company_id": "Bad Id!", "name": "x y"}).status_code == 422
@@ -89,7 +89,7 @@ def test_upload_reads_cover_and_queues(client, tmp_path):
     assert doc["warning"] is None
     assert (tmp_path / "uploads" / "lrcx" / "lrcx-10k-fy2025.pdf").exists()
     assert uploads.WORKER["worker"].jobs == ["lrcx-10k-fy2025"]
-    assert list((tmp_path / "uploads" / "_tmp").iterdir()) == []  # 임시 파일이 남지 않는다
+    assert list((tmp_path / "uploads" / "_tmp").iterdir()) == []  # no temp files left
 
 
 def test_same_file_twice_is_not_processed_twice(client):
@@ -118,7 +118,7 @@ def test_rejects_non_pdf_amendment_unknown_folder(client):
 
 
 def test_proxy_upload_asks_for_the_fiscal_year(client):
-    """프록시 표지에는 'fiscal year ended'가 없다: 어느 해에 대한 안내서인지 사용자가 정한다 (decision 041)."""
+    """A proxy cover has no 'fiscal year ended': the user decides which year it covers (decision 041)."""
     data = cover_pdf(form="SCHEDULE 14A", fy_line="Definitive Proxy Statement")
     r = upload(client, data)
     assert r.status_code == 422 and "proxy" in r.json()["detail"]["message"]
@@ -184,20 +184,20 @@ def test_rename_document_does_not_reprocess(client):
         before = store.get_document(c, "lrcx-10k-fy2025")["updated_at"]
     r = client.patch("/documents/lrcx-10k-fy2025", json={"title": "Lam annual report 2025"})
     assert r.status_code == 200 and r.json()["title"] == "Lam annual report 2025"
-    assert r.json()["status"] == "ready" and r.json()["updated_at"] == before  # 다시 처리하지 않는다
-    assert uploads.WORKER["worker"].jobs == ["lrcx-10k-fy2025"]  # 업로드 때 한 번뿐
+    assert r.json()["status"] == "ready" and r.json()["updated_at"] == before  # not reprocessed
+    assert uploads.WORKER["worker"].jobs == ["lrcx-10k-fy2025"]  # only once, at upload
     assert client.patch("/documents/lrcx-10k-fy2025", json={"title": ""}).json()["title"] is None
 
 
 def test_delete_marks_and_hands_over_to_the_worker(client):
-    """API는 지우지 않는다: 'deleting'으로 표시하고 워커 대기열에 넣는다. 지우는 건 워커 (test_cancel.py)."""
+    """The API does not delete: it marks 'deleting' and queues the worker. The worker deletes (test_cancel.py)."""
     upload(client, cover_pdf())
-    r = client.delete("/documents/lrcx-10k-fy2025")  # 처리 중이어도 된다 = 업로드 취소
+    r = client.delete("/documents/lrcx-10k-fy2025")  # allowed even while processing = cancel the upload
     assert r.status_code == 202 and r.json()["status"] == "deleting"
     assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "deleting"
-    assert uploads.WORKER["worker"].jobs == ["lrcx-10k-fy2025", "lrcx-10k-fy2025"]  # 업로드 + 지우기
-    assert client.delete("/documents/lrcx-10k-fy2025").status_code == 202  # 두 번 눌러도
-    assert len(uploads.WORKER["worker"].jobs) == 2  # 다시 넣지 않는다
+    assert uploads.WORKER["worker"].jobs == ["lrcx-10k-fy2025", "lrcx-10k-fy2025"]  # upload + delete
+    assert client.delete("/documents/lrcx-10k-fy2025").status_code == 202  # even when pressed twice
+    assert len(uploads.WORKER["worker"].jobs) == 2  # not queued again
 
 
 def test_built_in_documents_cannot_be_deleted(client):
@@ -210,13 +210,13 @@ def test_built_in_documents_cannot_be_deleted(client):
 
 def test_delete_folder(client):
     empty = client.post("/companies", json={"company_id": "empty", "name": "Empty folder"}).json()["company_id"]
-    assert client.delete(f"/companies/{empty}").status_code == 200  # 빈 폴더는 바로
+    assert client.delete(f"/companies/{empty}").status_code == 200  # empty folders go at once
     upload(client, cover_pdf())
-    r = client.delete("/companies/lrcx")  # 문서가 있으면 문서를 모두 지우기로 표시, 폴더는 워커가 마지막에
+    r = client.delete("/companies/lrcx")  # with documents: mark them all for deletion; the worker deletes the folder last
     assert r.status_code == 202 and r.json()["documents"] == ["lrcx-10k-fy2025"]
     assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "deleting"
     assert client.get("/companies").json()[0]["deleting"] == 1
-    assert upload(client, cover_pdf(extra="x"), company="lrcx").status_code == 409  # 지우는 폴더에는 못 올린다
+    assert upload(client, cover_pdf(extra="x"), company="lrcx").status_code == 409  # no uploads to a folder being deleted
 
 
 def test_folder_with_built_in_documents_cannot_be_deleted(client):
@@ -229,11 +229,11 @@ def test_folder_with_built_in_documents_cannot_be_deleted(client):
 
 
 def test_move_to_the_right_folder(client, tmp_path):
-    """Applied Materials 10-K를 Lam 폴더에 잘못 올렸다 -> AMAT 폴더로 옮긴다."""
+    """An Applied Materials 10-K uploaded to the Lam folder by mistake -> move it to the AMAT folder."""
     folder("amat", "Applied Materials", "AMAT")
     r = upload(client, cover_pdf(name="Applied Materials, Inc.", fy_line="For the fiscal year ended October 26, 2025"))
     assert "company mismatch" in r.json()["document"]["warning"]
-    assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "amat"}).status_code == 409  # 처리 중
+    assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "amat"}).status_code == 409  # still processing
     with store.connect() as c:
         store.set_status(c, "lrcx-10k-fy2025", "ready", warning=r.json()["document"]["warning"])
         store.rename_document(c, "lrcx-10k-fy2025", "AMAT annual report")
@@ -242,9 +242,9 @@ def test_move_to_the_right_folder(client, tmp_path):
     assert r.status_code == 202 and r.json()["doc_id"] == "amat-10k-fy2025"
     moved = client.get("/documents/amat-10k-fy2025").json()
     assert moved["company_id"] == "amat" and moved["status"] == "uploaded" and moved["title"] == "AMAT annual report"
-    assert moved["warning"] is None  # 이제 표지와 폴더가 맞는다
-    assert moved["replaces"] == "lrcx-10k-fy2025"  # ready가 되면 워커가 옛 문서를 지운다 (test_cancel.py)
-    assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "ready"  # 그때까지 옛 문서는 그대로
+    assert moved["warning"] is None  # now the cover and folder match
+    assert moved["replaces"] == "lrcx-10k-fy2025"  # once ready, the worker deletes the old document (test_cancel.py)
+    assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "ready"  # until then the old document stays
     assert uploads.WORKER["worker"].jobs[-1] == "amat-10k-fy2025"
     assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "amat"}).status_code == 409
     assert (tmp_path / "uploads" / "amat" / "amat-10k-fy2025.pdf").exists()
@@ -257,22 +257,22 @@ def test_move_conflicts_and_rules(client, tmp_path):
     with store.connect() as c:
         store.set_status(c, "lrcx-10k-fy2025", "ready")
     r = client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "amat"})
-    assert r.status_code == 409  # amat에 이미 FY2025 10-K가 있다
-    assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "ready"  # 옛 문서는 그대로
-    assert (tmp_path / "uploads" / "amat" / "amat-10k-fy2025.pdf").exists()  # 그 폴더의 PDF도 그대로
+    assert r.status_code == 409  # amat already has an FY2025 10-K
+    assert client.get("/documents/lrcx-10k-fy2025").json()["status"] == "ready"  # the old document stays
+    assert (tmp_path / "uploads" / "amat" / "amat-10k-fy2025.pdf").exists()  # that folder's PDF stays too
     assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "lrcx"}).status_code == 400
     assert client.post("/documents/lrcx-10k-fy2025/move", json={"company_id": "nope"}).status_code == 404
 
 def test_google_folder_accepts_alphabet_cover(client):
-    """베타 피드백 2차: 'Google' 폴더에 Alphabet 10-Q를 올렸더니 회사 불일치 경고가 떴다."""
+    """Beta feedback round 2: uploading an Alphabet 10-Q to a 'Google' folder showed a company mismatch warning."""
     folder("goog", "Google", "GOOGL")
     r = upload(client, cover_pdf(name="Alphabet Inc."), company="goog")
-    assert r.status_code == 202, r.text  # 받았고 처리 대기
+    assert r.status_code == 202, r.text  # received and waiting to be processed
     assert not (r.json()["document"]["warning"] or "").startswith("company mismatch")
 
 
 def test_renaming_the_folder_clears_the_mismatch(client):
-    """폴더 이름을 표지의 회사로 고치면 경고가 사라진다. 다른 경고는 남는다."""
+    """Renaming the folder to the cover's company clears the warning. Other warnings remain."""
     r = upload(client, cover_pdf(name="Applied Materials, Inc.", fy_line="For the fiscal year ended October 26, 2025"))
     doc_id = r.json()["document"]["doc_id"]
     warning = r.json()["document"]["warning"]
@@ -282,7 +282,7 @@ def test_renaming_the_folder_clears_the_mismatch(client):
 
     assert client.patch("/companies/lrcx", json={"name": "Something Else"}).status_code == 200
     w = client.get(f"/documents/{doc_id}").json()["warning"]
-    assert "but this folder is 'Something Else'" in w  # 아직 다르다: 새 이름으로 고쳐 쓴다
+    assert "but this folder is 'Something Else'" in w  # still different: rewritten with the new name
 
     assert client.patch("/companies/lrcx", json={"name": "Applied Materials"}).status_code == 200
     assert client.get(f"/documents/{doc_id}").json()["warning"] == "numbers need review: 1 check(s) failed"

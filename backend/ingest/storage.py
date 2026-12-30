@@ -1,17 +1,17 @@
-"""PDF 저장소 경계 (Phase 11-2b, decision 053).
+"""PDF storage boundary (Phase 11-2b, decision 053).
 
-PDF를 저장, 복사, 지우는 코드는 이 모듈만 부른다. 그래서 PDF가 로컬 디스크에 있든 S3에 있든
-부르는 쪽은 바뀌지 않는다. 열쇠(key)는 문서 행의 `file` 칸 그대로다: 데이터 폴더 기준 상대 경로
-('uploads/lrcx/lrcx-10k-fy2025.pdf'). DB를 고치지 않고 저장소만 바꿔 끼울 수 있다.
+Code that saves, copies or deletes PDFs calls only this module. So whether PDFs live on local disk or in S3,
+callers do not change. The key is the document row's `file` value as is: a path relative to the data folder
+('uploads/lrcx/lrcx-10k-fy2025.pdf'). Storage can be swapped without touching the DB.
 
-읽는 쪽은 registry.pdf_path(doc) -> local_path(key) 하나로 모인다. PyMuPDF와 LlamaParse는 '파일'이 있어야
-열 수 있어서, S3 구현(11-4)은 로컬 캐시에 내려받은 경로를 준다. 하이라이트는 답마다 PDF를 열기 때문에
-매번 내려받으면 느리다: 캐시에 있으면 그대로 쓴다.
+Readers all go through registry.pdf_path(doc) -> local_path(key). PyMuPDF and LlamaParse need a 'file'
+to open, so the S3 implementation (11-4) gives the path of a copy downloaded to a local cache. Highlights open the PDF for every answer,
+so downloading each time would be slow: a cached copy is used as is.
 
-DB 파일(SQLite, Milvus Lite)은 여기 오지 않는다: 파일의 일부를 고치고 잠그므로 S3에 둘 수 없다 (EBS).
+DB files (SQLite, Milvus Lite) never come here: they rewrite and lock parts of the file, so they cannot live in S3 (EBS).
 
-    PDF_STORAGE=local   (기본) data/ 아래에 그대로
-    PDF_STORAGE=s3      11-4에서 추가
+    PDF_STORAGE=local   (default) stored as is under data/
+    PDF_STORAGE=s3      added in 11-4
 """
 
 import os
@@ -22,20 +22,20 @@ from paths import DATA
 
 
 class LocalStorage:
-    """데이터 폴더에 그대로 둔다. 로컬 개발, 그리고 서버 디스크(EBS)만 쓸 때."""
+    """Keep files in the data folder as is. For local development, and when only the server disk (EBS) is used."""
 
     def __init__(self, root: Path = DATA):
         self.root = Path(root)
 
     def _path(self, key: str) -> Path:
         path = self.root / key
-        # 열쇠가 데이터 폴더 밖을 가리키지 못하게 ('../../.env'): 열쇠는 사용자 입력에서 만들어진다
+        # Keys must not point outside the data folder ('../../.env'): keys are built from user input
         if not path.resolve().is_relative_to(self.root.resolve()):
             raise ValueError(f"key outside the data folder: {key!r}")
         return path
 
     def put(self, key: str, src: Path) -> None:
-        """임시 파일을 그 자리로 옮긴다 (복사가 아니라 이동: 임시 파일은 남지 않는다)."""
+        """Move the temp file into place (a move, not a copy: no temp file is left)."""
         dst = self._path(key)
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(src, dst)
@@ -46,12 +46,12 @@ class LocalStorage:
         shutil.copyfile(self._path(src_key), dst)
 
     def delete(self, key: str) -> None:
-        """없으면 조용히 넘어간다 (지우기는 두 번 불려도 같은 결과: 멱등)."""
+        """Pass silently if missing (deleting twice gives the same result: idempotent)."""
         path = self._path(key)
         try:
             path.unlink(missing_ok=True)
         except OSError as e:
-            # Windows는 열려 있는 파일을 지우지 못한다. 남은 PDF는 해가 없다: 지우기 전체를 실패시키지 않는다
+            # Windows cannot delete open files. A leftover PDF is harmless: do not fail the whole delete
             print(f"[storage] could not delete {path}: {e}")
 
     def exists(self, key: str) -> bool:
@@ -61,7 +61,7 @@ class LocalStorage:
         return self._path(key)
 
     def url(self, key: str) -> str | None:
-        """브라우저가 직접 받을 주소. 로컬은 없다: 서버가 파일을 보낸다."""
+        """An address the browser downloads from directly. None locally: the server sends the file."""
         return None
 
 
@@ -72,7 +72,7 @@ def from_env() -> LocalStorage:
     raise ValueError(f"unknown PDF_STORAGE '{kind}' (supported: local)")
 
 
-# 서버 전체가 쓰는 저장소 하나. 테스트는 monkeypatch로 임시 폴더의 LocalStorage로 바꾼다
+# One storage for the whole server. Tests swap in a LocalStorage on a temp folder with monkeypatch
 BACKEND = from_env()
 
 

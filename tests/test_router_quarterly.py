@@ -1,4 +1,4 @@
-"""10-Q 라우팅 (Phase 10-6): 분기 질문은 10-Q까지 본다. 10-K/프록시 고르기는 그대로다."""
+"""10-Q routing (Phase 10-6): quarter questions look at 10-Qs too. 10-K/proxy selection is unchanged."""
 
 import sys
 from pathlib import Path
@@ -17,7 +17,7 @@ DOCS = [
 
 
 def test_quarter_words_add_the_10qs_of_that_year():
-    # 실제로 'No evidence'가 났던 질문: 예전 라우터는 FY2025 10-K만 골랐다
+    # A question that really produced 'No evidence': the old router picked only the FY2025 10-K
     q = "What drove Valero's net income in the third quarter of 2026?"
     assert route_docs(q, DOCS) == ["vlo-10k-fy2025", "vlo-10q-2026-06-30", "vlo-10q-2026-09-30"]
 
@@ -33,7 +33,7 @@ def test_a_year_only_10qs_cover():
 def test_annual_questions_do_not_change():
     assert route_docs("Why did net income decrease in fiscal 2025?", DOCS) == ["vlo-10k-fy2025"]
     assert route_docs("What was the CEO pay ratio?", DOCS) == ["vlo-def14a-fy2025"]
-    # 화면의 예시 질문: 'latest'가 있어도 연간을 말하면 10-K만
+    # The example question on screen: even with 'latest', saying annual means only the 10-K
     assert route_docs("Why did net income change in the latest fiscal year?", DOCS) == ["vlo-10k-fy2025"]
 
 
@@ -43,7 +43,7 @@ def test_classifier_can_ask_for_10q_only():
 
 
 def test_no_10q_uploaded_means_no_change():
-    """AMAT, Lam처럼 10-Q가 없는 회사: 어떤 질문이든 예전과 같은 문서 (평가 골든셋이 그대로다)."""
+    """Companies without 10-Qs, like AMAT and Lam: any question gets the same documents as before (the eval golden set is unchanged)."""
     annual = [d for d in DOCS if d["doc_type"] != "10-Q"]
     assert route_docs("What drove net income in the third quarter of 2026?", annual) == ["vlo-10k-fy2025"]
     assert route_docs("What drove net income in the third quarter?", annual, ["10-Q"]) == ["vlo-10k-fy2025"]
@@ -58,4 +58,4 @@ def test_short_citation_ids_are_resolved_only_when_unique():
     a = Answer(status="answered", missing="", sentences=[
         Sentence(text="x", citations=["c0010", "vlo-10k-fy2025:c0239", "c0128"], inferred=False)])
     assert resolve_citations(a, chunks).sentences[0].citations == [
-        "vlo-10q-2026-09-30:c0010", "vlo-10k-fy2025:c0239", "c0128"]  # c0128은 두 문서에 있다: 추측하지 않는다
+        "vlo-10q-2026-09-30:c0010", "vlo-10k-fy2025:c0239", "c0128"]  # c0128 is in both documents: no guessing

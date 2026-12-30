@@ -21,7 +21,7 @@ def test_one_company_routes_as_before():
 
 
 def test_mixed_registry_is_refused_not_overwritten():
-    # 막지 않으면 by_year[2025]에 나중 것(lrcx)이 남아서 AMAT 질문이 Lam 문서로 간다
+    # Unblocked, the later one (lrcx) stays in by_year[2025] and an AMAT question goes to Lam's document
     with pytest.raises(ValueError, match="several companies"):
         route_docs("Why did net income decrease?", AMAT + LAM)
     with pytest.raises(ValueError, match="several companies"):

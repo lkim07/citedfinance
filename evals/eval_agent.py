@@ -1,21 +1,21 @@
-"""비교 에이전트 평가 (Phase 10-4, decision 046).
+"""Comparison agent evaluation (Phase 10-4, decision 046).
 
-    # 1. 정답 검사 (LLM 없음): 정답 숫자가 정말 도구 결과에 있는가. 정답이 틀리면 평가가 거짓말을 한다
+    # 1. Answer key check (no LLM): are the expected numbers really in the tool results. A wrong key makes the eval lie
     uv run --project backend python evals/eval_agent.py validate
 
-    # 2. 평가: 질문마다 3번씩 돌린다 (안정성을 보려고)
+    # 2. Evaluation: run each question 3 times (to see stability)
     uv run --project backend --env-file .env python evals/eval_agent.py run --repeat 3
     uv run --project backend --env-file .env python evals/eval_agent.py run --only w01 --repeat 1
 
-    # 3. 실패한 실행만 자세히 (가장 최근 기록): 답 문장, 코드 검사 문제, trace
+    # 3. Details only for failed runs (latest record): answer sentences, code check problems, trace
     uv run --project backend python evals/eval_agent.py show
     uv run --project backend python evals/eval_agent.py show --only t03 --all
 
-재는 것:
-- 도구 선택: 꼭 불러야 할 도구를 불렀나(required), 부르면 안 되는 도구를 안 불렀나(forbidden)
-- 정답성: 정답 숫자가 답에 있나(반올림 허용), 꼭 해야 할 말을 했나(must_mention), 상태가 맞나(status)
-- 코드 검사: 루프의 인용·숫자 검사(problems)가 비었나
-- 안정성: 같은 질문을 여러 번 돌렸을 때 상태와 도구 묶음이 몇 가지로 갈렸나
+What it measures:
+- Tool choice: did it call the tools it must (required) and avoid the ones it must not (forbidden)
+- Correctness: are the expected numbers in the answer (rounding allowed), did it say what it must (must_mention), is the status right (status)
+- Code checks: are the loop's citation and number checks (problems) empty
+- Stability: running the same question several times, how many different statuses and tool sets came out
 """
 
 import argparse
@@ -38,7 +38,7 @@ def load_questions(path: Path = QUESTIONS, only: list[str] | None = None) -> lis
     return [q for q in qs if not only or q["id"] in only]
 
 
-# --- 채점 (순수 함수: 테스트한다) -------------------------------------------------------------
+# --- Scoring (pure functions: tested) -------------------------------------------------------------
 
 def gold_value(text: str) -> tuple[float, float]:
     found = numbers_in(text)
@@ -48,13 +48,13 @@ def gold_value(text: str) -> tuple[float, float]:
 
 
 def has_number(answer_numbers: list[tuple[str, float, float]], gold: str) -> bool:
-    """정답 숫자가 답에 있나. 어느 쪽이든 덜 정밀하게 적은 쪽의 반올림 폭을 허용한다 ($5.1B = $5.11B)."""
+    """Is the expected number in the answer. Allows the rounding width of whichever side is written less precisely ($5.1B = $5.11B)."""
     g, g_step = gold_value(gold)
     return any(abs(a - g) <= max(a_step, g_step) / 2 + 1e-9 * max(g, 1) for _, a, a_step in answer_numbers)
 
 
 def answer_text(out: dict) -> str:
-    # 코드가 붙인 경고(notes)도 화면에 보이니 답의 일부로 센다
+    # Warnings added by code (notes) are shown on screen too, so they count as part of the answer
     return " ".join([s["text"] for s in out["sentences"]] + [out.get("missing") or ""] + out.get("notes", []))
 
 
@@ -83,7 +83,7 @@ def score(q: dict, out: dict) -> dict:
 
 
 def summarize(results: dict[str, list[dict]]) -> dict:
-    """질문마다 여러 번 돌린 결과 -> 통과율과 흔들림."""
+    """Results of running each question several times -> pass rate and variation."""
     per_q = {}
     for qid, runs in results.items():
         per_q[qid] = {
@@ -100,10 +100,10 @@ def summarize(results: dict[str, list[dict]]) -> dict:
     return {"overall": overall, "questions": per_q}
 
 
-# --- 정답 검사 ---------------------------------------------------------------------------------
+# --- Answer key check ---------------------------------------------------------------------------------
 
 def validate(questions: list[dict], ctx) -> list[str]:
-    """정답 숫자가 정답 도구 호출의 결과에 실제로 있는가 (LLM 없음). 문제 목록을 돌려준다."""
+    """Are the expected numbers really in the results of the expected tool calls (no LLM). Returns a list of problems."""
     from tools import call_tool
 
     problems = []
@@ -122,7 +122,7 @@ def validate(questions: list[dict], ctx) -> list[str]:
     return problems
 
 
-# --- 실행 --------------------------------------------------------------------------------------
+# --- Run --------------------------------------------------------------------------------------
 
 def make_context(company_ids, with_search: bool, cache: dict):
     from loop import real_context
@@ -204,7 +204,7 @@ def main() -> None:
         ctx = make_context(q["companies"], True, cache)
         for i in range(args.repeat):
             out = run_agent(q["question"], ctx, llm, model)
-            out.pop("results")  # 도구 결과 원문은 크다: 기록에는 trace와 답만
+            out.pop("results")  # raw tool results are large: the record keeps only the trace and answer
             r = score(q, out)
             results.setdefault(q["id"], []).append(r)
             raw.setdefault(q["id"], []).append(out)

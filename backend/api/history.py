@@ -1,15 +1,15 @@
-"""답변 기록 (Phase 10-7, decision 049).
+"""Answer history (Phase 10-7, decision 049).
 
-    GET /answers?kind=ask&company_id=vlo     최근 질문 목록 (답 본문 없이). stale = 그 뒤 문서가 바뀌었다
-    GET /answers/{id}                        저장한 답 그대로 (화면이 다시 그린다. LLM을 부르지 않는다)
-    DELETE /answers/{id}                     기록 하나 지우기
-    DELETE /answers?kind=ask&company_id=vlo  그 폴더의 기록 모두 지우기 (compare는 company_id 없이)
+    GET /answers?kind=ask&company_id=vlo     recent questions (without answer bodies). stale = documents changed since
+    GET /answers/{id}                        the saved answer as is (the screen redraws it; no LLM call)
+    DELETE /answers/{id}                     delete one record
+    DELETE /answers?kind=ask&company_id=vlo  delete all records for that folder (compare: without company_id)
 
-저장은 /ask와 /compare/stream이 답을 보낼 때 서버가 한다 (화면이 따로 보내지 않는다: 보낸 답과 저장한 답이
-어긋날 수 없다). 화면에 보낸 답을 그대로 저장한다: 하이라이트 좌표는 PDF 파일의 좌표라서 문서를 다시
-처리해도 맞다. 반대로 열 때 다시 계산하면, 다시 처리로 청크 번호가 바뀐 경우 엉뚱한 곳을 칠할 수 있다.
+The server saves when /ask and /compare/stream send an answer (the screen does not send it separately, so the sent and saved answers
+cannot differ). It saves exactly what was sent: highlight coordinates are coordinates in the PDF file, so without reprocessing the document
+they stay correct. Recomputing at open time could highlight the wrong place if reprocessing changed chunk numbers.
 
-기록은 물은 사람의 것이다 (Phase 11-3): 목록과 열기 모두 로그인한 사용자의 답만. 남의 답 id는 404.
+History belongs to whoever asked (Phase 11-3): lists and opens show only the signed-in user's answers. Another user's answer id is 404.
 """
 
 from contextlib import closing
@@ -23,7 +23,7 @@ router = APIRouter()
 
 
 def save(kind: str, company_ids: list[str], question: str, response: dict, user_id: int | None = None) -> int | None:
-    """답을 저장하고 id를 돌려준다. 저장이 실패해도 답은 보낸다 (기록은 덤이다). 기록은 물은 사람의 것이다."""
+    """Save an answer and return its id. If saving fails the answer is still sent (history is extra). History belongs to whoever asked."""
     try:
         with closing(store.connect()) as conn:
             return store.add_answer(conn, kind, company_ids, question, response, user_id=user_id)

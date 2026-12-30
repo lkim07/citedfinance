@@ -1,5 +1,5 @@
-# PR과 main 푸시마다 평가셋 형식과 순수 함수 테스트를 돌린다.
-# 모델(torch)이나 원본 PDF가 필요 없는 검사만 한다 (decision 006: PDF는 리포에 없다).
+# On every PR and push to main: check the eval set format and run the pure-function tests.
+# Only checks that need no model (torch) or source PDFs (decision 006: PDFs are not in the repo).
 name: CI
 
 on:
@@ -17,9 +17,9 @@ jobs:
         with:
           python-version: "3.13"
 
-      # 가벼운 패키지만: 구조화 출력 스키마(pydantic), API 테스트(fastapi, httpx), 하이라이트 좌표(pymupdf),
-      # 비밀번호 해시(argon2-cffi: main.py가 로그인 모듈을 import한다, Phase 11-3).
-      # 임베딩 모델(torch), Milvus, OpenAI 호출은 여전히 CI에서 돌리지 않는다 (decision 018, 031).
+      # Light packages only: structured output schemas (pydantic), API tests (fastapi, httpx), highlight boxes (pymupdf),
+      # password hashing (argon2-cffi: main.py imports the sign-in module, Phase 11-3).
+      # The embedding model (torch), Milvus and OpenAI calls still do not run in CI (decisions 018, 031).
       - name: Install test tools
         run: pip install pytest pydantic fastapi httpx pymupdf python-multipart argon2-cffi
 
@@ -28,18 +28,18 @@ jobs:
 
       - name: Unit tests
         run: pytest -q tests
-  # 11-5a: 서버와 같은 arm64에서 Docker 이미지를 만들고, 빈 데이터 폴더로 켜지는지 본다.
-  # 이미지가 깨지면(의존성, Dockerfile, 시작 코드) 서버에 가기 전에 PR에서 멈춘다.
-  # 11-5b: main에 머지되면(push) 스모크 테스트를 통과한 그 이미지를 GHCR에 푸시한다. PR에서는 푸시하지 않는다.
-  # ARM 러너는 공개 저장소에서 무료다.
+  # 11-5a: build the Docker image on arm64 like the server and check that it starts with an empty data folder.
+  # A broken image (dependencies, Dockerfile, startup code) stops at the PR before it reaches the server.
+  # 11-5b: on merge to main (push), push the image that passed the smoke test to GHCR. PRs never push.
+  # Arm runners are free for public repositories.
   image:
     needs: checks
     runs-on: ubuntu-24.04-arm
-    # GITHUB_TOKEN 권한: 코드 읽기와 패키지(GHCR) 쓰기만. 이 작업이 끝나면 토큰도 만료된다 (개인 토큰 불필요)
+    # GITHUB_TOKEN permissions: read code and write packages (GHCR) only. The token expires when this job ends (no personal token needed)
     permissions:
       contents: read
       packages: write
-    # main 푸시는 줄을 세운다: 머지 두 개가 겹쳐도 latest가 나중 커밋을 가리키게. PR은 새 커밋이 오면 이전 실행을 취소
+    # Pushes to main queue up, so with two overlapping merges latest points to the later commit. On PRs a new commit cancels the old run
     concurrency:
       group: image-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -50,7 +50,7 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      # 캐시(type=gha): 바뀌지 않은 층(apt, uv sync, 모델)은 다시 만들지 않는다. 첫 빌드 ~10분, 이후 몇 분
+      # Cache (type=gha): unchanged layers (apt, uv sync, model) are not rebuilt. First build ~10 min, then a few minutes
       - name: Build image (arm64)
         uses: docker/build-push-action@v7
         with:
@@ -60,8 +60,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # 가짜 키로 켠다: 앱은 켜지고(키가 없으면 시작하다 죽는다), OpenAI 확인은 실패해서 llm이 error여야 한다.
-      # 진짜 키는 CI에 두지 않는다 (decision 031)
+      # Start with fake keys: the app starts (without keys it dies on startup), and the OpenAI check fails, so llm must be error.
+      # Real keys never live in CI (decision 031)
       - name: Smoke test on an empty data folder
         run: |
           mkdir -p ci-data
@@ -74,8 +74,8 @@ jobs:
         if: always()
         run: docker logs app 2>&1 | tail -60 || true
 
-      # 여기까지 왔으면 이 이미지는 빌드되고 켜지는 것이 확인됐다. 다시 빌드하지 않고 같은 이미지에 이름표만 붙여 올린다.
-      # 태그: 커밋 앞 7자리(되돌릴 때 쓰는 고정 이름) + latest(서버가 기본으로 받는 이름)
+      # Reaching this point means the image builds and starts. Push that same image with new tags instead of rebuilding.
+      # Tags: first 7 characters of the commit (a fixed name for rollback) + latest (what the server pulls by default)
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v4
@@ -94,19 +94,19 @@ jobs:
           done
           echo "Pushed \`$IMAGE:$TAG\` and \`latest\`" >> "$GITHUB_STEP_SUMMARY"
 
-  # 11-5c: 푸시한 이미지를 서버에 배포한다. main 푸시에서만, image 작업이 성공한 뒤에만.
-  # 키를 저장하지 않는다: GitHub이 이 실행에 OIDC 토큰을 발급하고, AWS가 그 토큰을 보고
-  # 'lkim07/citedfinance의 main'일 때만 배포 역할(citedfinance-deploy)을 1시간짜리로 빌려준다.
-  # 그 역할은 app=citedfinance 태그가 붙은 서버에 셸 명령 보내기와 결과 읽기만 할 수 있다 (deploy/aws/deploy-policy.json).
+  # 11-5c: deploy the pushed image to the server. Only on pushes to main, and only after the image job succeeds.
+  # No stored keys: GitHub issues this run an OIDC token, and AWS lends the deploy role (citedfinance-deploy)
+  # for one hour only when the token says 'main of lkim07/citedfinance'.
+  # That role can only send shell commands to the server tagged app=citedfinance and read the results (deploy/aws/deploy-policy.json).
   deploy:
     needs: image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      id-token: write   # OIDC 토큰을 받을 권한
+      id-token: write   # permission to receive the OIDC token
       contents: read
     concurrency:
-      group: deploy-production   # 배포는 한 번에 하나: 겹치면 기다린다
+      group: deploy-production   # one deploy at a time: a second one waits
       cancel-in-progress: false
     steps:
       - uses: aws-actions/configure-aws-credentials@v6
@@ -114,7 +114,7 @@ jobs:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-west-2
 
-      # 서버의 deploy.sh와 smoke.sh도 이 커밋의 것으로 받는다: 코드와 배포 절차가 같은 버전이다
+      # The server also gets deploy.sh and smoke.sh from this commit, so code and deploy steps are the same version
       - name: Deploy with SSM Run Command
         env:
           INSTANCE: ${{ secrets.DEPLOY_INSTANCE_ID }}
@@ -131,7 +131,7 @@ jobs:
                  --comment "deploy $TAG" --parameters "$PARAMS" --query Command.CommandId --output text)
           echo "SSM command $ID"
           STATUS=Pending
-          for _ in $(seq 1 90); do   # 최대 15분
+          for _ in $(seq 1 90); do   # up to 15 minutes
             sleep 10
             STATUS=$(aws ssm get-command-invocation --command-id "$ID" --instance-id "$INSTANCE" \
                        --query Status --output text 2>/dev/null || echo Pending)

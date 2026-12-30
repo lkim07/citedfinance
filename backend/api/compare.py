@@ -1,16 +1,16 @@
-"""회사 비교 질문: 에이전트(Phase 10-3)를 화면에 붙인다. 진행 상황은 실시간으로 흘려보낸다 (Phase 10-5, decision 047).
+"""Company comparison questions: connects the agent (Phase 10-3) to the screen. Progress streams live (Phase 10-5, decision 047).
 
     POST /compare/stream   {question, company_ids}   -> text/event-stream
 
-SSE(Server-Sent Events): 연결 하나로 서버가 이벤트를 여러 번 보낸다. 한 이벤트 = 'data: {json}\\n\\n'.
+SSE (Server-Sent Events): the server sends several events over one connection. One event = 'data: {json}\\n\\n'.
     {"type": "start", "companies": [...]}
-    {"type": "thinking", ...}  {"type": "tool_started", ...}  {"type": "tool_done", ...}   (loop.run_agent가 보낸다)
-    {"type": "answer", "answer": {...}}   마지막: 코드 검사를 마친 답 + 화면용 출처
-    {"type": "error", "message": "..."}   실패
+    {"type": "thinking", ...}  {"type": "tool_started", ...}  {"type": "tool_done", ...}   (sent by loop.run_agent)
+    {"type": "answer", "answer": {...}}   last: the answer after code checks + sources for the screen
+    {"type": "error", "message": "..."}   failure
 
-답의 글자는 흘려보내지 않는다. 숫자와 인용 검사를 마친 뒤에 보여 줘야 하기 때문이다.
+Answer text is not streamed, because it must be shown only after the number and citation checks.
 
-회사는 화면에서 고른다 (체크박스). 에이전트는 고른 회사만 볼 수 있다: 도구의 회사 열거형이 그것뿐이다.
+Companies are picked on screen (checkboxes). The agent sees only those: the tools' company enum contains nothing else.
 """
 
 import json
@@ -30,7 +30,7 @@ from auth_api import check_quota, count_usage, current_user  # noqa: E402
 COMPANY_ID = r"^[a-z0-9][a-z0-9-]{1,31}$"
 MAX_COMPANIES = 5
 router = APIRouter()
-# main.py가 넣는다: 서버의 Deps를 돌려주는 함수. 테스트는 가짜를 넣는다
+# Set by main.py: a function returning the server's Deps. Tests set a fake
 STATE: dict = {"deps": None, "run_agent": None, "context": None, "chunk_view": None, "save": None}
 
 
@@ -50,10 +50,10 @@ def doc_label_of(deps, doc_id: str) -> str:
 
 
 def numbers_by_chunk(results: list[dict]) -> dict[str, list[str]]:
-    """도구 결과에서 청크마다 그 청크에서 온 숫자들 (PDF에 적힌 모양으로: '2,348', '7.57').
+    """For each chunk in the tool results, the numbers that came from it (as written in the PDF: '2,348', '7.57').
 
-    '순이익률 24.7%'를 인용한 문장의 숫자(24.7)는 PDF에 없다. 계산의 재료(순이익 2,348, 매출 122,687)가
-    그 청크에 있다: 그 숫자들로 행을 칠해야 '어디서 계산했나'가 보인다 (대시보드의 fact_source와 같은 생각).
+    The number in a sentence citing 'net margin 24.7%' (24.7) is not in the PDF. Its inputs (net income 2,348, revenue 122,687)
+    are in that chunk: highlighting the rows with those numbers shows where it was calculated from (same idea as the dashboard's fact_source).
     """
     from summary import pdf_text
 
@@ -80,11 +80,11 @@ def numbers_by_chunk(results: list[dict]) -> dict[str, list[str]]:
 
 
 def build_views(out: dict, deps, chunk_view: Callable, numbers: dict[str, list[str]] | None = None) -> dict:
-    """인용 id -> 화면이 여는 출처. /ask의 sources와 같은 모양에 두 종류를 더한다.
+    """Citation id -> the source the screen opens. Same shape as /ask's sources, plus two kinds.
 
-    - 청크: PDF의 그 부분 (하이라이트는 그 청크를 인용한 문장들의 숫자로)
-    - '<doc_id>:document': 표지 (결산일, 회계연도의 출처)
-    - 'registry': 이 앱에 있는 회사 목록 ('Marathon은 없다'의 출처). PDF가 없다
+    - chunk: that part of the PDF (highlighted with the numbers of the sentences citing it)
+    - '<doc_id>:document': the cover page (source of period end and fiscal year)
+    - 'registry': the list of companies in this app (source for 'Marathon is not here'). No PDF
     """
     cited: dict[str, list[str]] = {}
     for s in out["sentences"]:
@@ -104,16 +104,16 @@ def build_views(out: dict, deps, chunk_view: Callable, numbers: dict[str, list[s
             views[cid] = {"kind": "document", "doc_id": doc_id, "label": f"{doc_label_of(deps, doc_id)} cover",
                           "page": 1, "heading": "Cover page", "highlights": []}
         elif cid in rows:
-            # 칠할 숫자: 문장에 적힌 숫자 + 도구가 이 청크에서 읽은 숫자 (계산된 지표의 재료)
+            # Numbers to highlight: numbers written in sentences + numbers the tools read from this chunk (inputs of computed metrics)
             views[cid] = chunk_view(rows[cid], " ".join(texts + (numbers or {}).get(cid, [])), deps)
-        # 그 밖의 id는 루프의 인용 검사가 이미 problems로 알렸다
+        # Any other id was already reported in problems by the loop's citation check
     return views
 
 
 def check_companies(deps, company_ids: list[str], user: dict | None = None) -> list[str]:
-    """고른 회사가 모두 이 사용자가 볼 수 있는 폴더이고, 처리 끝난 문서가 있는가.
+    """Every picked company is a folder this user can see and has processed documents.
 
-    볼 수 없는 회사(남의 비공개 폴더)는 '문서 없음'과 똑같이 답한다: 있는지조차 알려 주지 않는다."""
+    A company the user cannot see (another user's private folder) gets the same answer as 'no documents': not even its existence is revealed."""
     ids = list(dict.fromkeys(company_ids))
     ready = {d["company_id"] for d in deps.registry}
     if user is not None:
@@ -130,7 +130,7 @@ def check_companies(deps, company_ids: list[str], user: dict | None = None) -> l
 
 
 def events(question: str, company_ids: list[str], deps, user: dict | None = None):
-    """에이전트를 다른 스레드에서 돌리고, 그 스레드가 보내는 이벤트를 차례로 흘려보낸다."""
+    """Run the agent on another thread and stream the events it sends, in order."""
     run_agent, context, chunk_view = STATE["run_agent"], STATE["context"], STATE["chunk_view"]
     q: queue.Queue = queue.Queue()
     done = object()
@@ -139,17 +139,17 @@ def events(question: str, company_ids: list[str], deps, user: dict | None = None
         try:
             ctx = context(deps, company_ids)
             out = run_agent(question, ctx, deps.llm, deps.model, on_event=q.put)
-            results = out.pop("results", [])  # 도구 결과 원문은 크다: 화면에는 답, 출처, trace만
+            results = out.pop("results", [])  # raw tool results are large: the screen gets the answer, sources and trace only
             out["sources"] = build_views(out, deps, chunk_view, numbers_by_chunk(results))
             out["company_ids"] = company_ids
             if user is not None:
-                count_usage(user, "question")  # 답이 나왔을 때만 센다 (Ask와 같은 한도)
-            if STATE.get("save"):  # 답변 기록 (Phase 10-7): 보낸 답 그대로
+                count_usage(user, "question")  # counted only when an answer comes back (same quota as Ask)
+            if STATE.get("save"):  # answer history (Phase 10-7): exactly what was sent
                 out["answer_id"] = STATE["save"]("compare", company_ids, question, out, user and user["id"])
             q.put({"type": "answer", "answer": out})
-        except Exception as e:  # noqa: BLE001 - 무슨 오류든 화면에 알리고 연결을 닫는다
+        except Exception as e:  # noqa: BLE001 - whatever the error, tell the screen and close the connection
             from upstream import user_message
-            q.put({"type": "error", "message": user_message(e)})  # OpenAI 오류는 알아볼 수 있는 문장으로
+            q.put({"type": "error", "message": user_message(e)})  # OpenAI errors become readable sentences
         finally:
             q.put(done)
 
@@ -167,19 +167,19 @@ def compare_stream(body: CompareIn, user: dict = Depends(current_user)):
     company_ids = check_companies(deps, body.company_ids, user)
     from relevance import off_topic, refusal
     blocked, score = off_topic(body.question, deps, company_ids)
-    if blocked:  # 범위 밖 질문: 에이전트를 시작하지 않는다 (rag/relevance.py)
+    if blocked:  # off-topic question: do not start the agent (rag/relevance.py)
         print(f"[off-topic] user {user['id']} companies {company_ids} score {score:.3f}: {body.question[:120]!r}")
         names = {d["company_id"]: d.get("company") or d["company_id"] for d in deps.registry}
         raise HTTPException(422, refusal([names.get(c, c) for c in company_ids], score))
-    check_quota(user, "question")  # 에이전트(LLM)를 시작하기 전에
-    # X-Accel-Buffering: 프록시(nginx 등)가 이벤트를 모아 두지 않고 바로 보내게 (AWS 배포 때 필요)
+    check_quota(user, "question")  # before starting the agent (LLM)
+    # X-Accel-Buffering: tells proxies (nginx, etc.) to send events immediately instead of buffering (needed on AWS)
     return StreamingResponse(events(body.question.strip(), company_ids, deps, user),
                              media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 def configure(get_deps: Callable) -> None:
-    """서버가 켜질 때 main.py가 부른다: 진짜 에이전트, 진짜 데이터, 진짜 하이라이트."""
+    """Called by main.py at server start: the real agent, real data, real highlights."""
     from history import save
     from loop import real_context, run_agent
     from service import source_view

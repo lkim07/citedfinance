@@ -1,14 +1,14 @@
-"""질문 분류: 두 축 (decision 026).
+"""Question classification on two axes (decision 026).
 
-    문서 종류 (doc_types):    10-K / DEF 14A (프록시) / 10-Q (분기, Phase 10-6) / 여럿
-    질문 유형 (question_type): numeric (얼마) / why (왜) / compare (비교)
+    Document type (doc_types):    10-K / DEF 14A (proxy) / 10-Q (quarterly, Phase 10-6) / several
+    Question type (question_type): numeric (how much) / why / compare
 
-세 가지 방식:
-- rule:    정규식. 공짜, 결정적, 어느 단어에 걸렸는지 설명할 수 있다.
-- llm:     작은 LLM 호출 + 구조화 출력. 처음 보는 표현도 의미로 판단한다. 비용이 든다.
-- cascade: 규칙이 확신할 때는 규칙, 확신하지 못할 때만 LLM.
-           확신하지 못함 = 문서 종류 단어가 하나도 안 걸림 (기본값 추측)
-                         또는 프록시 단어와 재무 단어가 둘 다 걸림 (두 문서를 다 여는 비싼 경로)
+Three methods:
+- rule:    regular expressions. Free, deterministic, and it can explain which word matched.
+- llm:     a small LLM call + structured output. Judges new wording by meaning. Costs money.
+- cascade: rules when the rules are sure, the LLM only when they are not.
+           Not sure = no document type word matched (a default guess)
+                         or both proxy words and financial words matched (the expensive path that opens both documents)
 """
 
 import re
@@ -33,11 +33,11 @@ def rule_classify(question: str) -> dict:
     elif financial and not proxy:
         doc_types, confident = [TEN_K], True
     elif proxy and financial:
-        doc_types, confident = [TEN_K, PROXY], False  # 둘 다: 비싼 경로라 LLM에게 줄일 기회를 준다
+        doc_types, confident = [TEN_K, PROXY], False  # both: the expensive path, so give the LLM a chance to narrow it
     else:
-        doc_types, confident = [TEN_K], False  # 아무것도 안 걸림: 기본값 추측
+        doc_types, confident = [TEN_K], False  # nothing matched: a default guess
     if QUARTER_WORDS.search(question):
-        doc_types = doc_types + [TEN_Q]  # 분기 단어: 10-Q를 더한다 (연도만 말한 경우는 router가 문서를 보고 정한다)
+        doc_types = doc_types + [TEN_Q]  # quarter words: add 10-Q (when only a year is mentioned, the router decides from the documents)
 
     if WHY_Q.search(question):
         question_type = "why"
@@ -81,7 +81,7 @@ Return only the documents the question needs."""
 
 
 def llm_classify(question: str, client, model: str) -> tuple[dict, dict]:
-    """(분류, 사용량). 사용량은 비용 비교용 {"input_tokens", "output_tokens"}."""
+    """(classification, usage). Usage is {"input_tokens", "output_tokens"} for cost comparison."""
     response = client.responses.parse(model=model, instructions=ROUTER_INSTRUCTIONS, input=question,
                                       text_format=Route)
     r = response.output_parsed
@@ -94,7 +94,7 @@ def llm_classify(question: str, client, model: str) -> tuple[dict, dict]:
 
 
 def classify(question: str, mode: str = "rule", client=None, model: str | None = None) -> tuple[dict, dict | None]:
-    """mode: rule | llm | cascade. 돌려주는 값: (분류, LLM 사용량 또는 None)"""
+    """mode: rule | llm | cascade. Returns (classification, LLM usage or None)"""
     if mode == "rule":
         return rule_classify(question), None
     if mode == "llm":
@@ -108,10 +108,10 @@ def classify(question: str, mode: str = "rule", client=None, model: str | None =
 
 
 def route_question(question: str, registry: list[dict], route: str, client=None, model: str | None = None) -> list[str] | None:
-    """질문 -> 검색할 doc_id 목록. route: none | rule | cascade | llm.
+    """Question -> list of doc_ids to search. route: none | rule | cascade | llm.
 
-    rule은 router.route_docs의 규칙 그대로. cascade/llm은 문서 종류만 분류기가 정하고,
-    연도 고르기는 규칙(router.route_within_type)이 한다: 연도는 정규식으로 충분히 정확하다.
+    rule is router.route_docs's rules as is. cascade/llm let the classifier decide only the document type;
+    picking the year is done by rules (router.route_within_type): regular expressions are accurate enough for years.
     """
     from router import route_docs
 
