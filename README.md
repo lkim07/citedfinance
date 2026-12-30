@@ -12,14 +12,23 @@ Checking detailed multi-year numbers is important but slow, so in practice peopl
 or figures quoted in the press. Here they upload the filings (PDF) and ask in plain English; no
 spreadsheets or technical setup.
 
-> **Status (December 2026):** deployed on AWS behind Cloudflare, with nightly backups. CI/CD and
-> monitoring are next ([roadmap](#roadmap)).
+> **Status (December 2026):** deployed on AWS behind Cloudflare, with nightly backups. Every merge to
+> `main` is built, smoke-tested and deployed automatically, with rollback. Monitoring is next
+> ([roadmap](#roadmap)).
 
 ![Click a citation: the PDF opens at that page with the evidence highlighted](docs/images/ask-citation.gif)
 
 | Net income bridge and key metrics | Comparison agent with checked answer |
 |---|---|
 | ![Dashboard](docs/images/dashboard.png) | ![Compare](docs/images/compare.png) |
+
+## Start here
+
+| You are… | Read |
+|---|---|
+| **Trying the app** (beta user) | [User guide](docs/user-guide.md) · [한국어 사용 안내](docs/user-guide.ko.md) |
+| **Reviewing the engineering** (recruiter, interviewer) | [Why](#why-this-project) → [How it works](#how-it-works) → [Evaluation](#evaluation) → [Architecture](docs/architecture.md) → [65 design decisions](docs/decisions.md) |
+| **Running it yourself** | [Running locally](#running-locally) |
 
 ## Why this project
 
@@ -50,6 +59,17 @@ This tool is built around three rules:
 - **Quarterly data.** 10-Q figures are combined into trailing-twelve-month values
   (FY + year-to-date − prior year-to-date), re-checked against the statements.
 - **Answer history** that survives a refresh and is marked stale when the underlying documents change.
+
+## Limitations (honest list)
+
+- **PDF only, US SEC filings only.** 10-K, 10-Q and proxy statements in English. HTML/.mht uploads were
+  built, measured and withdrawn ([decision 064](docs/decisions.md)).
+- **Annual reports with the 10-K behind a shareholder letter** do not upload yet (the cover page is not
+  on page 1). Next on the roadmap.
+- **Multi-year questions** across many filings can miss a year (a six-year CAGR missed FY2020 net income in
+  beta testing); a multi-year table and a code-computed CAGR are next.
+- **Questions in Korean** have not been evaluated yet; the golden sets are in English.
+- **Not investment advice.** It reads and checks what the filings say; it does not recommend trades.
 
 ## How it works
 
@@ -89,42 +109,41 @@ flowchart LR
 
 ## Deployment
 
+One AWS Graviton server (EC2 t4g.small, Docker Compose: app + Caddy) behind Cloudflare, about US$19/month
+at beta scale. The origin accepts traffic only from Cloudflare, port 22 is closed, the server holds no
+stored credentials (IAM role, secrets in SSM Parameter Store), and data is backed up nightly to S3 plus
+daily disk snapshots. Diagram, memory measurements, security model and backup/restore details:
+**[docs/architecture.md](docs/architecture.md#deployment)**. Server files: [`deploy/`](deploy/).
+
+### CI/CD: merge to `main`, the server updates itself
+
 ```mermaid
 flowchart LR
-    User[Browser] --> CF[Cloudflare<br/>proxy, HTTPS,<br/>login rate limit]
-    subgraph AWS["AWS us-west-2"]
-        SG{{Security group<br/>443 from Cloudflare only}}
-        subgraph EC2["EC2 t4g.small (Graviton), Docker Compose"]
-            Caddy[Caddy<br/>Origin certificate] --> App[App container<br/>FastAPI, Milvus Lite, SQLite]
-            App --> Disk[(EBS disk<br/>data/)]
-        end
-        SG --> Caddy
-        Disk -- nightly backup --> S3[(S3<br/>35-day retention)]
-        Disk -. daily snapshot, keep 7 .-> Snap[(EBS snapshots)]
-        SSM[SSM Parameter Store<br/>API keys, TLS key] -. read at deploy .-> App
-    end
-    CF --> SG
-    GHCR[GHCR<br/>arm64 image] -. pull .-> App
+    PR[Pull request] --> Checks[checks<br/>lint, 330+ tests]
+    Checks --> Image[image<br/>build arm64,<br/>smoke test on an<br/>empty volume]
+    Image -- merge to main --> Push[push to GHCR<br/>commit tag + latest]
+    Push --> OIDC[GitHub OIDC token<br/>repo + main only]
+    OIDC --> Role[AWS deploy role<br/>1-hour credentials]
+    Role --> SSM[SSM Run Command<br/>on the tagged server]
+    SSM --> Deploy[deploy.sh<br/>save running image as :previous,<br/>start the new tag]
+    Deploy --> Health{/health<br/>ok?}
+    Health -- yes --> Live[live]
+    Health -- no --> Rollback[restart :previous,<br/>job fails]
 ```
 
-- **One small server, on purpose.** Milvus Lite and SQLite are single-process, so one Graviton instance
-  with Docker Compose (app + Caddy) fits the closed beta at about US$19/month. Measured memory: 0.55 GiB
-  idle, 1.06 GiB peak while reprocessing a filing, so 2 GB RAM plus 2 GB swap.
-- **The origin is not reachable directly.** Cloudflare proxies all traffic and rate-limits sign-in and
-  sign-up per IP; the security group accepts port 443 only from Cloudflare's IP ranges, and port 22 is
-  closed (shell access goes through SSM Session Manager). The app keeps its own per-email lockout for
-  slow password spraying.
-- **No stored credentials on the server.** The instance uses an IAM role with least privilege (it can
-  write backups but not delete them). API keys and the TLS key live in SSM Parameter Store and are written
-  to root-only files at deploy time; nothing secret is in the image or the repository.
-- **Backups in two layers.** A nightly app-consistent backup (SQLite online backup, PDFs, chunks; the
-  vector index is rebuilt from chunks on restore) goes to S3 through a systemd timer; Data Lifecycle
-  Manager takes daily disk snapshots. The restore path was tested by moving the local data to the server
-  with the same scripts.
-- **What the first deploy taught.** The app crashed on an empty data folder (no vector collection, no seed
-  file) because every test environment had been prepared like the development machine. Both are fixed
-  and tested; a CI smoke test that starts the image on an empty volume is next.
-- Server files: [`deploy/`](deploy/) (production compose, Caddyfile, scripts, IAM and lifecycle policies).
+- **What is tested is what ships.** Pull requests build the arm64 image on GitHub's Arm runner and start
+  it with an empty data folder and fake keys (`/health` must answer, with `llm: error`). On merge, that
+  same image is pushed, tagged with the commit and `latest`; it is not rebuilt.
+- **No stored cloud keys.** CI pushes images with the job's `GITHUB_TOKEN` and deploys through GitHub
+  OIDC: AWS hands out a one-hour role only to this repository's `main` branch, identified by immutable
+  owner and repository IDs, so a renamed or recreated repository with the same name gets nothing. The
+  role can only send a shell command to the server tagged `app=citedfinance` and read the result.
+- **Automatic rollback.** `deploy/deploy.sh` tags the running image `:previous`, starts the new commit,
+  and checks the public `/health` (`status` and `llm` ok) with `deploy/smoke.sh`. If it fails, the
+  previous image comes back and the job turns red. The commit tag is the fixed name to return to;
+  `latest` moves.
+- **Main is the trust boundary.** Whatever reaches `main` runs on the server, so `main` accepts only
+  pull requests with green checks.
 
 ## Evaluation
 
@@ -179,7 +198,7 @@ is planned before these numbers are final ([backlog](docs/backlog.md)).
   HttpOnly / Secure / SameSite cookie, Origin checks on writes, login throttling. Every endpoint goes
   through one access check (other users' folders answer 404, tested request by request), and free-plan
   quotas are checked before any paid API call. Design: [`docs/design/auth.md`](docs/design/auth.md).
-- **64 recorded design decisions** with context, alternatives and consequences:
+- **65 recorded design decisions** with context, alternatives and consequences:
   [`docs/decisions.md`](docs/decisions.md).
 - **331 automated tests** (pytest); CI runs the ones that need no OpenAI, Milvus or embedding model.
 
@@ -209,7 +228,7 @@ backend/
 frontend/    React UI (dashboard, ask, compare, PDF viewer)
 evals/       golden sets, evaluation scripts, results
 deploy/      production compose, Caddyfile, server scripts, systemd units, AWS policies
-docs/        decisions, design notes, backlog
+docs/        user guide (en/ko), architecture, decisions, design notes, backlog, beta feedback
 tests/       pytest suite
 ```
 
@@ -253,12 +272,16 @@ without their PDFs ([backlog](docs/backlog.md)); the hosted site at
 - [x] Closed beta accounts: invite-only sign-in, private folders, shared samples, quotas, account settings
 - [x] AWS deployment: EC2 (Graviton), Cloudflare + Caddy HTTPS, IAM role, SSM secrets, nightly S3 backups,
       disk snapshots, budget alarm
-- [ ] CI/CD: build on an arm runner, smoke-test on an empty volume, push to GHCR, deploy on merge
+- [x] CI/CD: build on an Arm runner, smoke-test on an empty volume, push to GHCR, deploy on merge with
+      GitHub OIDC and automatic rollback
 - [ ] Monitoring: uptime check, alert when a backup is missing
+- [ ] Multi-year analysis (beta feedback round 4): multi-year table, CAGR computed in code, annual reports
+      with the 10-K inside, more sample questions
+- [ ] Home page for first-time visitors
 - [ ] Held-out evaluation set; cash-flow bridge
 
 ## Author
 
 Nayeon Kim — UBC Computer Engineering. Built as a hands-on study of RAG, evaluation and LLM
 engineering, with design decisions recorded as the project grew. For a beta invite, contact me on
-LinkedIn(https://www.linkedin.com/in/nayeon-kim-42533a220/) or open an issue in this repository.
+[LinkedIn](https://www.linkedin.com/in/nayeon-kim-42533a220/) or open an issue in this repository.

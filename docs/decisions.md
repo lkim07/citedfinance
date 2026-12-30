@@ -6,6 +6,45 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 065. CI/CD: build and smoke-test the arm64 image, deploy on merge with GitHub OIDC and rollback (Phase 11)
+
+**Context.** Images were built and pushed from the laptop with a 30-day personal access token, and
+deployed by hand on the server. The first deploy had crashed on an empty data folder that no unit test
+covered (decision 057's notes), and every manual step was a chance to ship something untested.
+
+**Decision.** One workflow (`.github/workflows/ci.yml`), three jobs:
+1. `checks` (every push and PR): lint and tests.
+2. `image`: build the arm64 image on GitHub's Arm runner (same architecture as the t4g server, free for
+   public repos) and start it with an empty data volume and fake keys; `/health` must answer with
+   `llm: error` (`deploy/smoke.sh`). On `main` only, push that same image with `GITHUB_TOKEN` as
+   `<short sha>` and `latest`, without rebuilding.
+3. `deploy` (`main` only, after `image`): GitHub OIDC → IAM role `citedfinance-deploy` (one-hour
+   credentials) → SSM Run Command on the instance tagged `app=citedfinance`, which downloads `deploy.sh`
+   and `smoke.sh` from the same commit and runs them. `deploy.sh` tags the running image `:previous`,
+   starts the new tag, checks the public `/health` (`status` and `llm` ok) and restarts `:previous` if
+   the check fails.
+
+The role's trust policy accepts only `repo:lkim07@89310811/citedfinance@1446284504:ref:refs/heads/main`:
+GitHub's subject format with immutable owner and repository IDs, so a deleted or renamed repository
+recreated under the same name cannot assume it. The role can only send `AWS-RunShellScript` to the tagged
+instance and read the result. `main` accepts only pull requests with green `checks` and `image` (no
+required approvals: one maintainer), because whatever reaches `main` runs as root on the server.
+
+**Alternatives.** Build on x86 with QEMU emulation: several times slower for an arm64 image. SSH from CI
+with a stored key: a long-lived secret and port 22 open; SSM needs neither. Store AWS access keys as
+GitHub secrets: long-lived and copyable; OIDC credentials expire with the job. Pull `latest` on a timer
+on the server (Watchtower-style): no health check tied to the commit and no rollback target. CodeDeploy
+or ECS: more moving parts than one instance needs.
+
+**Consequences.** A merge deploys in a few minutes with no laptop involved; the personal access token is
+deleted. The commit tag is the fixed name to roll back to; `latest` moves. The smoke test only covers
+start-up: code that runs per request (uploads, LLM calls) is covered by unit tests and the evals, not by
+the deploy check. Setup notes: the trust policy's subject had to match GitHub's immutable-ID format
+(found in CloudTrail: `AssumeRoleWithWebIdentity` records the subject even when denied), and the OIDC
+provider is shared per account.
+
+---
+
 ## 064. Filings as web pages: tried, measured, withdrawn; uploads stay PDF only (Phase 11)
 
 **Context.** Beta feedback (docs/feedback.md 3.1): a tester had an Amazon filing as .mht (a web page saved
