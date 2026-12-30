@@ -13,8 +13,8 @@ docs/decisions.md when it is decided, and delete it here when it is done.
 - **Prompt injection in uploaded PDFs.** A user's PDF can contain text that tries to steer the LLM.
   Today the impact stays within that user's own answers (private folders, read-only tools). Record
   this in docs/design/auth.md and re-check it before any sharing between users.
-- **CI smoke test on an empty data volume (11-5).** Run the built image with an empty data volume and
-  require `GET /health` = 200 before pushing. The first deploy crashed on an empty `data/` (no Milvus
+- **CI smoke test on an empty data volume (11-5).** Done (11-5a): CI runs the built image with an empty
+  data volume and requires `GET /health` = 200 before pushing. The first deploy crashed on an empty `data/` (no Milvus
   collection, no `sources.json`) and no unit test caught it, because conftest copies `sources.json`
   into the test data folder. Fixed in code; this keeps it fixed.
 - **Per-IP login limit: Cloudflare (11-4).** Done at the edge, not in the app: a Cloudflare rate
