@@ -36,12 +36,14 @@ docs/decisions.md when it is decided, and delete it here when it is done.
   figures and are far from tech. Same positioning as the README's "Who it's for".
 
 ## Multi-year analysis (Phase 12, first; beta feedback round 4)
-- **Eval first:** add "Broadcom net income CAGR FY2020-FY2025" (answer from the FY2020 10-K p58 and the
-  FY2025 10-K) to the golden set before fixing, so the fix is measured and stays fixed (feedback 4.4).
+- **Eval first:** add "Broadcom net income CAGR FY2020-FY2025" (answer from the FY2022 10-K p52, FY2020
+  column $2,960M, and the FY2025 10-K p50, $23,126M; 5-year CAGR 50.9%) to the golden set before fixing, so the fix is measured and stays fixed (feedback 4.4).
 - **CAGR as a code metric** (like EBITDA): (last / first)^(1 / years) - 1, each year's input with its page.
   The LLM never does the arithmetic.
-- **Find why a year is missing** (Broadcom FY2020): facts not extracted, or net income vs net income
-  attributable to common stock (Broadcom had preferred stock in FY2020).
+- ~~**Find why a year is missing** (Broadcom FY2020)~~ Found (decision 067): the router sent a 2020-2025
+  question only to the FY2025 10-K (bare years were ignored, and a year was looked for only in its own and the
+  next report). FY2020 is the third column of the FY2022 10-K (p52, $2,960M). Fixed in the router; still to
+  decide in the CAGR metric: net income ($2,960M) vs attributable to common stock ($2,663M, preferred dividends).
 - **Multi-year table per company:** revenue, operating income, net income, EPS for every uploaded 10-K
   year, plus CAGR; each cell opens its source page. Ranked above the market overview: it is the core job.
 - **Annual reports with the 10-K inside** (Amazon Annual Report: shareholder letter first): look for the
@@ -113,6 +115,16 @@ docs/decisions.md when it is decided, and delete it here when it is done.
 - Drop a PDF anywhere: read the cover, put it in the folder of the same company, or offer a new folder named
   after the cover. Decision 061 keeps folder names required for now and fixes wrong warnings with a button.
 - Match on the SEC CIK or ticker when available, not only the name (brand vs legal name).
+
+## Shared filings for popular companies (Phase 13)
+- Preprocess 10-Ks of popular companies (S&P 500 leaders, e.g. Broadcom) once, as shared sources.
+- **Suggest, then ask for consent; never add automatically** (decided 2026-12-30): when a user's folder matches
+  a shared company (ticker or cover name) and lacks a year that exists, show "FY2025 10-K is ready. Add it to
+  this folder?". One click copies it like a sample copy (decision 060: no reprocessing). Duplicates are blocked
+  by sha256. Not automatic: a folder with a wrong ticker would receive another company's filings and break the
+  company boundary (decision 036).
+- Why not "share as sample" today: samples are pushed to every user as a separate folder at the next server
+  start, so users with their own Broadcom folder would get a second one.
 
 ## Market overview (Phase 12 candidate)
 - Preloaded operating-margin history for the current top-20 S&P 500 companies by market cap.

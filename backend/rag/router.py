@@ -52,6 +52,16 @@ QUARTER_WORDS = re.compile(
 LATEST_WORDS = re.compile(r"\b(latest|most recent|recent|current|now)\b", re.IGNORECASE)
 ANNUAL_WORDS = re.compile(r"\b(fiscal|annual|year[- ]end|10-?k|fy\s?\d{4})\b", re.IGNORECASE)
 BARE_YEAR = re.compile(r"\b(20\d{2})\b")
+# Multi-year questions (beta feedback round 4): "from 2020 to 2025", "FY2020-FY2025", "fiscal 2020 through 2025", "FY2020–25".
+# Bare years count here (a range is unambiguous); single bare years keep the old behavior so existing routes do not move
+_Y = r"(?:fy\s?|fiscal(?:\s+year)?\s+)?"
+YEAR_RANGE = re.compile(rf"\b{_Y}(20\d{{2}})\s*(?:-|–|—|to|through|until)\s*{_Y}(20\d{{2}}|\d{{2}})\b")
+LAST_N_YEARS = re.compile(r"\b(?:last|past|previous)\s+(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+(?:fiscal\s+)?years\b")
+NUMBER_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+# How many fiscal years a 10-K shows. Statements of operations and cash flows: 3 (the report's year and two before).
+# Balance sheet and most MD&A tables (segment mix, etc.): 2. The router cannot tell which table a question needs, so it assumes 2
+# and reaches for the third column only for a year no report shows in its last two (eval q46: a 2-year MD&A table)
+SHOWN_YEARS = (2, 3)
 FINANCIAL_WORDS = re.compile(
     r"\b(revenue|net income|gross (?:margin|profit)|operating (?:income|margin)|eps|earnings per share|"
     r"cash flow|tax\w*|inventor\w*|segment|capital expenditures|repurchas\w*|dividends?|10-?k)\b",
@@ -85,11 +95,40 @@ def one_company(docs: list[dict]) -> None:
                          "Filter the registry to one company first (load_docs(company_id)).")
 
 
+def year_span(q: str, latest: int) -> tuple[int, int] | None:
+    """(first, last) fiscal year of a multi-year question, or None. latest: the newest report year (for "last six years")."""
+    if m := YEAR_RANGE.search(q):
+        first, last = int(m.group(1)), m.group(2)
+        last = int(last) if len(last) == 4 else first // 100 * 100 + int(last)  # 'FY2020-25' -> 2025
+        return (first, last) if first < last else None
+    if m := LAST_N_YEARS.search(q):
+        n = int(m.group(1)) if m.group(1).isdigit() else NUMBER_WORDS[m.group(1)]
+        return latest - n + 1, latest
+    return None
+
+
+def covering_reports(first: int, last: int, report_years: set[int]) -> list[int]:
+    """The 10-Ks to search for every year from first to last: for each year, the newest report that shows it.
+    Newest because later reports carry restated numbers (the same basis as the bridge, decision 023).
+    FY2022-25 reports, 2020-2025 -> FY2025 (2025, 2024), FY2024 (2023), FY2023 (2022), FY2022 (2021, and 2020 from its third column).
+    A year no report shows is skipped (the answer then says it is missing, instead of the router failing)."""
+    chosen = set()
+    for year in range(first, last + 1):
+        for shown in SHOWN_YEARS:
+            if reports := [r for r in report_years if r - shown < year <= r]:
+                chosen.add(max(reports))
+                break
+    return sorted(chosen)
+
+
 def route_within_type(q: str, docs: list[dict], doc_type: str) -> list[str]:
     """Step 2: pick by year within one kind."""
     by_year = {d["fiscal_year"]: d["doc_id"] for d in docs if d["doc_type"] == doc_type}
     if not by_year:
         return []
+    if doc_type == TEN_K and (span := year_span(q, max(by_year))):
+        if reports := covering_reports(*span, set(by_year)):
+            return sorted(by_year[r] for r in reports)
     years = [int(y) for y in YEAR.findall(q)]
     chosen = set()
     if doc_type == TEN_K:
