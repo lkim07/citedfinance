@@ -1,6 +1,6 @@
-# 백업 한 번 실행 (Phase 11-4). 타이머(citedfinance-backup.timer)가 부른다
-#   지금 한 번:  sudo systemctl start citedfinance-backup.service
-#   기록 보기:   journalctl -u citedfinance-backup -n 30
+# Run one backup (Phase 11-4). Called by the timer (citedfinance-backup.timer)
+#   Run once now:  sudo systemctl start citedfinance-backup.service
+#   See the log:   journalctl -u citedfinance-backup -n 30
 [Unit]
 Description=CitedFinance backup to S3
 Wants=network-online.target

@@ -1,7 +1,7 @@
-"""질문 하나 -> 답변 + 출처 + 하이라이트. FastAPI와 분리해서 CLI·테스트에서도 쓴다 (decision 030).
+"""One question -> answer + sources + highlights. Kept apart from FastAPI so the CLI and tests can use it (decision 030).
 
-파이프라인은 Phase 7 그대로: 라우터(cascade) -> 검색(+브리지 분해) -> 생성 -> 코드 검사.
-여기서 더하는 것은 화면용 정보뿐: 인용된 출처마다 라벨과 PDF 사각형.
+The pipeline is Phase 7's as is: router (cascade) -> retrieval (+ bridge decomposition) -> generation -> code checks.
+Only screen information is added here: a label and PDF rectangles for each cited source.
 """
 
 import json
@@ -19,7 +19,7 @@ FIELDS = ["text", "page", "heading", "locations", "doc_id", "doc_label"]
 
 @dataclass
 class Deps:
-    """서버가 시작할 때 한 번 만드는 것들 (모델 로딩은 몇 초 걸린다)."""
+    """Things built once at server start (loading the model takes a few seconds)."""
     embedder: object
     milvus: object
     llm: object
@@ -27,7 +27,7 @@ class Deps:
     router_model: str
     collection: str
     registry: list[dict]
-    pdfs: dict = field(default_factory=dict)  # doc_id -> 열린 PyMuPDF 문서 (처음 쓸 때 연다)
+    pdfs: dict = field(default_factory=dict)  # doc_id -> open PyMuPDF document (opened on first use)
 
     def pdf(self, doc_id: str):
         if doc_id not in self.pdfs:
@@ -54,7 +54,7 @@ def source_view(chunk: dict, sentence_text: str, deps: Deps) -> dict:
 
 
 def computed_view(computed: dict, deps: Deps) -> dict:
-    """계산 출처: 텍스트를 보여 주고, 계산에 쓴 재무제표 행을 칠한다."""
+    """Computed source: show the text and highlight the statement rows used in the calculation."""
     rows = deps.milvus.get(deps.collection, ids=computed["source_chunks"], output_fields=FIELDS)
     terms = computed_terms(computed["text"])
     highlights = []
@@ -67,7 +67,7 @@ def computed_view(computed: dict, deps: Deps) -> dict:
 
 
 def company_registry(deps: Deps, company: str) -> list[dict]:
-    """이 회사 폴더의 문서만. 라우터, 브리지, 검색 필터가 모두 이것만 본다 (decision 036)."""
+    """Only this company folder's documents. The router, bridge and search filter all see only these (decision 036)."""
     docs = [d for d in deps.registry if d.get("company_id", company) == company]
     if not docs:
         raise LookupError(f"no ready documents in folder '{company}'")
@@ -90,7 +90,7 @@ def ask(question: str, deps: Deps, k: int = 10, route: str = "cascade", decompos
     problems = validate(answer, sources) + ungrounded_numbers(answer, sources)
 
     by_id = {s["chunk_id"]: s for s in sources}
-    # 같은 출처를 여러 문장이 인용하면, 그 문장들의 숫자를 모아 한 번에 찾는다
+    # When several sentences cite the same source, collect their numbers and search once
     cited_text: dict[str, list[str]] = {}
     for s in answer.sentences:
         for cid in s.citations:
@@ -98,7 +98,7 @@ def ask(question: str, deps: Deps, k: int = 10, route: str = "cascade", decompos
     views = {}
     for cid, texts in cited_text.items():
         if cid not in by_id:
-            continue  # validate()가 이미 문제로 보고한다
+            continue  # validate() already reports it as a problem
         src = by_id[cid]
         views[cid] = computed_view(src, deps) if src.get("computed") else source_view(src, " ".join(texts), deps)
 
@@ -115,9 +115,9 @@ def ask(question: str, deps: Deps, k: int = 10, route: str = "cascade", decompos
 
 
 def fact_source(fact: dict, deps: "Deps", locations_by_chunk: dict) -> dict:
-    """숫자 테이블의 행 하나 -> /ask의 출처와 같은 모양 (화면이 같은 뷰어로 보여 준다).
+    """One row of the number tables -> the same shape as /ask's sources (the screen shows it in the same viewer).
 
-    decision 022에서 숫자마다 chunk_id를 저장해 둔 덕분에, 그 청크의 블록 안에서 값을 찾아 행을 칠할 수 있다.
+    Because decision 022 stored a chunk_id for every number, the value can be found inside that chunk's block and its row highlighted.
     """
     locations = locations_by_chunk.get(fact["chunk_id"], [])
     highlights = [h for h in locate(deps.pdf(fact["doc_id"]), locations, [pdf_text(fact["value"], fact["unit"])])
@@ -144,7 +144,7 @@ def report_summary(doc_id: str, deps: "Deps") -> dict:
 
     for c in cards:
         c["source"] = fact_source(c["facts"][0], deps, locations_by_chunk)
-        if c["computed"]:  # 매출총이익률: 매출총이익과 매출 두 행을 칠한다
+        if c["computed"]:  # gross margin: highlight two rows, gross profit and revenue
             c["source"]["highlights"] += fact_source(c["facts"][1], deps, locations_by_chunk)["highlights"]
         del c["facts"]
     for b in wf["bars"]:

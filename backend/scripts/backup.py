@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
 from paths import DATA  # noqa: E402
 
-SKIP_DIRS = {"backups", "parsed", "_tmp"}  # 백업 자신, 무료로 다시 만드는 것, 받는 중인 임시 파일
+SKIP_DIRS = {"backups", "parsed", "_tmp"}  # the backups themselves, things rebuilt for free, temp files being received
 SQLITE = {"app.db", "numbers.db"}
 
 
@@ -38,12 +38,12 @@ def skipped(rel: Path) -> bool:
     if any(part in SKIP_DIRS for part in rel.parts):
         return True
     name = rel.name
-    # Milvus Lite: 'milvus.db'와 잠금 파일 ('.milvus.db.lock'). smoke.db는 실험용
+    # Milvus Lite: 'milvus.db' and its lock file ('.milvus.db.lock'). smoke.db is for experiments
     return name.startswith(("milvus", ".milvus", "smoke")) or name.endswith(("-journal", "-wal", "-shm"))
 
 
 def sqlite_snapshot(src: Path, dst: Path) -> None:
-    """돌아가는 중에도 일관된 복사본: SQLite의 online backup API."""
+    """A consistent copy even while running: SQLite's online backup API."""
     with closing(sqlite3.connect(src)) as source, closing(sqlite3.connect(dst)) as target:
         source.backup(target)
 
@@ -52,7 +52,7 @@ def backup(data: Path, out_dir: Path, now: datetime | None = None) -> Path:
     now = now or datetime.now(timezone.utc)
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / f"data-{now:%Y%m%d-%H%M%S}.tar.gz"
-    partial = archive.with_suffix(".partial")  # 다 쓴 뒤에만 이름을 바꾼다: 반쯤 쓴 백업을 진짜로 믿지 않게
+    partial = archive.with_suffix(".partial")  # renamed only once fully written, so a half-written backup is never trusted
     with tempfile.TemporaryDirectory() as tmp, tarfile.open(partial, "w:gz") as tar:
         for path in sorted(data.rglob("*")):
             rel = path.relative_to(data)
@@ -69,7 +69,7 @@ def backup(data: Path, out_dir: Path, now: datetime | None = None) -> Path:
 
 
 def prune(out_dir: Path, keep: int) -> list[Path]:
-    """최근 keep개만 남긴다 (이름에 시각이 들어 있어 이름순 = 시간순)."""
+    """Keep only the latest keep (names contain the time, so name order = time order)."""
     archives = sorted(out_dir.glob("data-*.tar.gz"))
     old = archives[:-keep] if keep > 0 else []
     for p in old:

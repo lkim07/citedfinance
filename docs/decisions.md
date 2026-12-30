@@ -6,6 +6,29 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 066. Code comments and docstrings in English (Phase 12-0)
+
+**Context.** Comments, docstrings, test descriptions and CLI messages were written in Korean while the
+project was a personal study. The repository is now public and read by recruiters, interviewers and
+possible collaborators, most of whom do not read Korean. The comments carry much of the design
+reasoning (why a check exists, which incident a test reproduces), so untranslated they hide it.
+
+**Decision.** Translate every comment, docstring, SQL schema comment and developer-facing message in
+code, tests, scripts and config to English, in one pull request before any Phase 12 feature work
+(it touches 134 files; done later it would conflict with every feature branch). No behavior changes:
+the Python token streams outside comments and strings are identical, and the full test suite, type
+check, lint and build pass. User-facing Korean material stays where it belongs
+(`docs/user-guide.ko.md`).
+
+**Alternatives.** Keep Korean (rejected: hides the reasoning from most readers). Bilingual comments
+(rejected: doubles every comment and they drift apart). Translate gradually as files are touched
+(rejected: a mixed codebase for months, and no clean before/after).
+
+**Consequences.** New comments are written in English. Learning notes in Korean live outside the
+repository (the study notes), not in code.
+
+---
+
 ## 065. CI/CD: build and smoke-test the arm64 image, deploy on merge with GitHub OIDC and rollback (Phase 11)
 
 **Context.** Images were built and pushed from the laptop with a 30-day personal access token, and
@@ -1384,7 +1407,7 @@ Users would wrongly conclude the report has no answer.
 - The gap is q05 only: a redundant source was retrieved but not cited.
   Answer quality is currently capped by retrieval.
 - q01 now returns `partial` and names "taxes or non-operating items" as the missing drivers.
-- q03 returned `answered` with no gold evidence retrieved: [확인 결과]
+- q03 returned `answered` with no gold evidence retrieved, yet the answer was correct (see Consequences).
 
 **Consequences**
 - Format and citation-ID checks cannot detect a sentence that cites a real chunk
@@ -1492,7 +1515,6 @@ PyMuPDF (local, free) and LlamaParse v2 (`cost_effective` tier, cloud, paid per 
 | After noise filter | 17, 17, 7, 9 | 12, 11, 5, 9 |
 | Element types | none | heading, text, table, header, footer |
 | Tables | split into text blocks; row labels and values can land in different blocks | one item per table with rows; header row (`Fiscal Year | 2025 | 2024 | 2023`) kept with the data |
-| p47 `Diluted 808 834 845` | label "Weighted average number of shares" ends the previous block | [확인 결과로 채우기] |
 | Header/footer detection | none | inconsistent: some labeled header/footer, others heading/text |
 | Cost, latency | free, instant, deterministic | credits per page, network call |
 

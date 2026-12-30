@@ -1,15 +1,15 @@
-"""FastAPI 서버 (Phase 8).
+"""FastAPI server (Phase 8).
 
     uv run --project backend --env-file .env uvicorn main:app --app-dir backend/api --reload
 
-엔드포인트:
-    GET  /health              서버와 컬렉션 상태
-    GET  /docs/list           등록된 문서 목록 (/docs는 FastAPI의 API 문서 페이지라 피했다)
-    GET  /docs/{doc_id}/pdf   PDF 파일 (뷰어가 연다)
-    GET  /reports/{doc_id}/summary   핵심 지표 + 순이익 워터폴 (숫자 테이블, LLM 없음)
-    POST /ask                 질문 -> 답변 + 출처 + 하이라이트
-    POST /samples/restore     지운 샘플 다시 받기 (decision 060)
-    회사 폴더, 업로드, 처리 상태, 피드백: uploads.py (Phase 9)
+Endpoints:
+    GET  /health              server and collection status
+    GET  /docs/list           registered documents (avoids /docs, which is FastAPI's API docs page)
+    GET  /docs/{doc_id}/pdf   the PDF file (opened by the viewer)
+    GET  /reports/{doc_id}/summary   key metrics + net income waterfall (number tables, no LLM)
+    POST /ask                 question -> answer + sources + highlights
+    POST /samples/restore     restore deleted samples (decision 060)
+    Company folders, uploads, processing status, feedback: uploads.py (Phase 9)
 """
 
 import os
@@ -38,7 +38,7 @@ STATE: dict = {}
 
 
 def build_deps() -> Deps:
-    """무거운 것들(임베딩 모델, Milvus, OpenAI 클라이언트)을 한 번만 만든다."""
+    """Build the heavy things (embedding model, Milvus, OpenAI client) once."""
     from answer import DB_PATH, missing_docs
     from index import ensure_collection
     from openai import OpenAI
@@ -47,7 +47,7 @@ def build_deps() -> Deps:
     from embedder import load_embedder
 
     milvus = MilvusClient(DB_PATH)
-    ensure_collection(milvus, COLLECTION)  # 새 서버(빈 data/): 컬렉션이 없으면 빈 것을 만든다 (11-4)
+    ensure_collection(milvus, COLLECTION)  # new server (empty data/): create an empty collection if missing (11-4)
     milvus.load_collection(COLLECTION)
     registry = load_docs()
     if missing := missing_docs(milvus, COLLECTION, registry):
@@ -58,12 +58,12 @@ def build_deps() -> Deps:
 
 
 def heal_missing(missing: list[str], registry: list[dict]) -> list[dict]:
-    """레지스트리(SQLite)는 ready라는데 검색(Milvus)에 청크가 없는 문서.
+    """Documents the registry (SQLite) calls ready but whose chunks are missing from search (Milvus).
 
-    두 저장소를 한 트랜잭션으로 묶을 수 없어서 생길 수 있는 어긋남이다 (예: 청크를 지운 뒤 목록에서
-    빼기 전에 서버가 꺼짐). 업로드한 문서는 처음부터 다시 처리하면 맞춰진다: 파이프라인은 멱등이고
-    파싱은 캐시에서 온다. 그래서 서버를 멈추지 않고 대기열에 다시 넣는다 (워커가 켜질 때 가져간다).
-    기본 제공 문서(sources.json)는 그렇게 고칠 수 없으니 예전처럼 멈추고 알린다 (decision 040).
+    A mismatch possible because the two stores cannot share one transaction (e.g. the server stopped after deleting chunks
+    but before removing the document from the list). Uploaded documents are fixed by reprocessing from scratch: the pipeline is idempotent
+    and parsing comes from cache. So instead of stopping the server, they go back in the queue (the worker picks them up at start).
+    Built-in documents (sources.json) cannot be fixed that way, so the server stops and reports as before (decision 040).
     """
     import store
     from router import load_docs
@@ -81,17 +81,17 @@ def heal_missing(missing: list[str], registry: list[dict]) -> list[dict]:
     finally:
         conn.close()
     print(f"[startup] no chunks in '{COLLECTION}' for {', '.join(missing)}: requeued for processing")
-    return load_docs()  # 다시 처리가 끝날 때까지 질문 목록에서는 빠진다
+    return load_docs()  # left out of the question list until reprocessing finishes
 
 
 def refresh_registry(doc_id: str | None = None) -> None:
-    """문서가 ready가 되면 라우터와 문서 목록이 바로 보도록 레지스트리를 다시 읽는다."""
+    """When a document becomes ready, reload the registry so the router and document list see it right away."""
     from router import load_docs
     STATE["deps"].registry = load_docs()
 
 
 def remove_document(doc: dict) -> None:
-    """워커가 문서를 지울 때. 하이라이트용으로 열어 둔 PDF를 먼저 닫는다 (Windows는 열린 파일을 못 지운다)."""
+    """When the worker deletes a document. Close the PDF held open for highlights first (Windows cannot delete open files)."""
     from pipeline import remove_outputs
     deps = STATE["deps"]
     if pdf := deps.pdfs.pop(doc["doc_id"], None):
@@ -100,7 +100,7 @@ def remove_document(doc: dict) -> None:
 
 
 def give_samples(user_id: int | None = None, mode: str = "new") -> list[str]:
-    """샘플 복사 (samples.py). user_id 없이 부르면 모든 사용자에게 아직 받지 않은 샘플을 준다 (서버가 켜질 때)."""
+    """Copy samples (samples.py). Without user_id, give every user the samples they have not received yet (at server start)."""
     import samples
     import store
     deps = STATE["deps"]
@@ -127,18 +127,18 @@ def build_worker():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    if STATE.get("deps") is None:  # 테스트는 가짜 Deps를 미리 넣어 둔다
+    if STATE.get("deps") is None:  # tests put in fake Deps beforehand
         STATE["deps"] = build_deps()
-        STATE["llm"] = upstream.check_openai(STATE["deps"].llm, STATE["deps"].model)  # 키가 죽었으면 지금 알린다
-    if uploads.WORKER["worker"] is None:  # 테스트는 가짜 워커를 미리 넣어 둔다
+        STATE["llm"] = upstream.check_openai(STATE["deps"].llm, STATE["deps"].model)  # report a dead key now
+    if uploads.WORKER["worker"] is None:  # tests put in a fake worker beforehand
         uploads.WORKER["worker"] = build_worker()
         uploads.WORKER["on_change"] = refresh_registry
-        if compare.STATE["run_agent"] is None:  # 테스트는 가짜를 미리 넣어 둔다
+        if compare.STATE["run_agent"] is None:  # tests put in a fake beforehand
             compare.configure(lambda: STATE["deps"])
-        auth_api.ON_SIGNUP.append(lambda uid: give_samples(uid))  # 가입하면 샘플 복사본을 받는다
+        auth_api.ON_SIGNUP.append(lambda uid: give_samples(uid))  # new users get copies of the samples
         try:
-            give_samples()  # 이미 가입한 사람, 새로 생긴 샘플 (받은 적 있는 샘플은 다시 주지 않는다)
-        except Exception as e:  # noqa: BLE001 - 샘플이 없어도 서버는 켜진다
+            give_samples()  # existing users, newly added samples (samples already received are not given again)
+        except Exception as e:  # noqa: BLE001 - the server starts even without samples
             print(f"[samples] could not copy samples at startup: {e}", flush=True)
     yield
     for pdf in STATE["deps"].pdfs.values():
@@ -146,8 +146,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Evidence-Based Financial Report Analyst", lifespan=lifespan)
-auth_api.install(app)  # 로그인 API와 Origin 검사 (Phase 11-3). /health와 화면 파일 말고는 모두 로그인이 필요하다
-upstream.install(app)  # OpenAI 오류 -> 503/504와 알아볼 수 있는 문장 (500이 아니라)
+auth_api.install(app)  # sign-in API and Origin check (Phase 11-3). Everything except /health and UI files needs sign-in
+upstream.install(app)  # OpenAI errors -> 503/504 with a readable sentence (not 500)
 app.include_router(uploads.router)
 app.include_router(compare.router)
 app.include_router(history.router)
@@ -160,12 +160,12 @@ class AskRequest(BaseModel):
     k: int = Field(default=10, ge=1, le=20)
     route: str = Field(default="cascade", pattern="^(none|rule|cascade|llm)$")
     decompose: bool = True
-    company_id: str = Field(default="amat", pattern=r"^[a-z0-9][a-z0-9-]{1,31}$")  # 9-5에서 화면이 폴더를 고른다
+    company_id: str = Field(default="amat", pattern=r"^[a-z0-9][a-z0-9-]{1,31}$")  # the screen picks the folder since 9-5
 
 
 @app.post("/samples/restore")
 def restore_samples(user: dict = Depends(current_user)):
-    """지운 샘플 문서를 다시 받는다. 사용자가 올린 문서는 건드리지 않는다. 관리자는 원본을 직접 본다."""
+    """Restore deleted sample documents. Documents the user uploaded are untouched. Admins see the originals directly."""
     if user.get("is_admin"):
         return {"restored": []}
     return {"restored": give_samples(user["id"], mode="restore")}
@@ -173,7 +173,7 @@ def restore_samples(user: dict = Depends(current_user)):
 
 @app.get("/health")
 def health():
-    """로그인 없이 보는 서버 상태. llm: 켜질 때 OpenAI 키와 모델을 확인한 결과 (자세한 이유는 서버 로그에만)."""
+    """Server status, no sign-in needed. llm: result of checking the OpenAI key and model at startup (details only in server logs)."""
     deps = STATE["deps"]
     return {"status": "ok", "collection": deps.collection, "documents": len(deps.registry),
             "llm": STATE.get("llm", "not checked")}
@@ -186,7 +186,7 @@ def readable(user: dict) -> set[str]:
 
 
 def ready_doc(doc_id: str, user: dict) -> dict:
-    """질문에 쓸 수 있는(ready) 문서 중, 이 사용자가 볼 수 있는 것. 남의 문서는 없는 문서와 같다 (404)."""
+    """Documents ready for questions that this user can see. Another user's document is the same as a missing one (404)."""
     doc = next((d for d in STATE["deps"].registry if d["doc_id"] == doc_id), None)
     if doc is None or doc.get("company_id") not in readable(user):
         raise HTTPException(404, f"unknown document: {doc_id}")
@@ -207,7 +207,7 @@ def get_pdf(doc_id: str, user: dict = Depends(current_user)):
     import storage
     from registry import pdf_path
     doc = ready_doc(doc_id, user)
-    if url := storage.url(doc["file"]):  # S3: 브라우저가 저장소에서 바로 받는다 (서버를 거치지 않는다)
+    if url := storage.url(doc["file"]):  # S3: the browser downloads straight from storage (not through the server)
         return RedirectResponse(url)
     return FileResponse(pdf_path(doc), media_type="application/pdf")
 
@@ -225,31 +225,31 @@ def get_summary(doc_id: str, user: dict = Depends(current_user)):
 
 @app.post("/ask")
 def post_ask(req: AskRequest, user: dict = Depends(current_user)):
-    # 동기 함수(def)로 둔다: FastAPI가 스레드에서 돌려서, LLM을 기다리는 동안 서버가 멈추지 않는다
+    # A sync function (def): FastAPI runs it on a thread, so the server does not block while waiting for the LLM
     if req.company_id not in readable(user):
         raise HTTPException(404, f"unknown folder: {req.company_id}")
     from relevance import off_topic, refusal
     blocked, score = off_topic(req.question, STATE["deps"], [req.company_id])
-    if blocked:  # 범위 밖 질문: 라우터도 검색도 LLM도 부르지 않는다. 한도도 쓰지 않는다
-        # 기준값을 다시 잴 때 쓸 수 있게 서버 로그에 남긴다 (진짜 질문이 막혔다면 여기서 보인다)
+    if blocked:  # off-topic question: no router, search or LLM call. No quota used either
+        # Logged so the threshold can be re-measured (a real question that got blocked shows up here)
         print(f"[off-topic] user {user['id']} company {req.company_id} score {score:.3f}: {req.question[:120]!r}")
         name = next((d.get("company") for d in STATE["deps"].registry if d.get("company_id") == req.company_id),
                     req.company_id)
         raise HTTPException(422, refusal([name], score))
-    check_quota(user, "question")  # LLM을 부르기 전에
+    check_quota(user, "question")  # before calling the LLM
     try:
         result = ask(req.question, STATE["deps"], k=req.k, route=req.route, decompose=req.decompose,
                      company=req.company_id)
     except KeyError:
-        raise  # 계산 중의 KeyError는 버그다: 404가 아니라 500으로, 서버 로그에 traceback이 남게
+        raise  # a KeyError during computation is a bug: 500 rather than 404, with a traceback in the server log
 
     except LookupError as e:
         raise HTTPException(404, str(e)) from e
-    count_usage(user, "question")  # 답이 나왔을 때만 센다
+    count_usage(user, "question")  # counted only when an answer comes back
     result["answer_id"] = history.save("ask", [req.company_id], req.question, result, user_id=user["id"])
     return result
 
-# 빌드된 화면을 같은 서버가 준다 (Phase 11-1). API 경로가 먼저 등록돼 있어서 /ask 등은 가리지 않는다
+# The same server serves the built UI (Phase 11-1). API routes are registered first, so /ask etc. are not shadowed
 if (dist := os.environ.get("FRONTEND_DIST")) and Path(dist).is_dir():
     from fastapi.staticfiles import StaticFiles
     app.mount("/", StaticFiles(directory=dist, html=True), name="frontend")

@@ -58,25 +58,25 @@ def test_found_by_content_when_heading_is_the_unit_line():
     facts = extract_income_statement(CHUNKS, "lrcx-10k-fy2025")
     v = {(f["item"], f["period"]): f for f in facts}
     assert v[("net_revenue", 2025)]["value"] == 18435591
-    assert v[("cost_of_products_sold", 2024)]["value"] == 7852595  # Total 줄이 매출원가 (함정 ②)
-    assert v[("gross_profit", 2025)]["value"] == 8979059  # 'Gross margin' 달러 금액 (함정 ③)
+    assert v[("cost_of_products_sold", 2024)]["value"] == 7852595  # the Total line is cost of sales (pitfall ②)
+    assert v[("gross_profit", 2025)]["value"] == 8979059  # 'Gross margin' as a dollar amount (pitfall ③)
     assert v[("sg_a", 2025)]["value"] == 981704
-    assert v[("tax_provision", 2025)]["value"] == 599912  # 괄호 -> 비용 양수 (함정 ④)
-    assert v[("net_revenue", 2025)]["unit"] == "USD_thousands"  # (함정 ⑤)
+    assert v[("tax_provision", 2025)]["value"] == 599912  # parentheses -> positive expense (pitfall ④)
+    assert v[("net_revenue", 2025)]["unit"] == "USD_thousands"  # (pitfall ⑤)
     assert v[("shares_basic", 2025)]["unit"] == "shares_thousands"
     assert v[("eps_diluted", 2025)]["unit"] == "USD_per_share"
-    assert all(f["page"] == 38 for f in facts)  # 주석의 EPS 표(p70)는 고르지 않았다
+    assert all(f["page"] == 38 for f in facts)  # the EPS table in the notes (p70) was not picked
 
 
 def test_all_checks_pass_for_all_three_years():
     facts, errors, gaps = extract_document("lrcx-10k-fy2025", CHUNKS)
     assert errors == []
-    assert gaps == ["cash flow not found"]  # 이 테스트 묶음에는 현금흐름표가 없다: 조용히 넘어가지 않는다
+    assert gaps == ["cash flow not found"]  # this test set has no cash flow statement: it must not pass silently
     assert sorted({f["period"] for f in facts}) == [2023, 2024, 2025]
 
 
 def test_wrong_cost_row_would_be_caught():
-    """'Cost of goods sold'(구조조정 제외)를 매출원가로 쓰면 FY2024 검산이 깨진다. FY2025만 봤다면 몰랐다."""
+    """Using 'Cost of goods sold' (excluding restructuring) as cost of sales breaks the FY2024 check. Looking only at FY2025 would have missed it."""
     facts = extract_income_statement(CHUNKS, "lrcx-10k-fy2025")
     for f in facts:
         if f["item"] == "cost_of_products_sold":
@@ -90,7 +90,7 @@ def test_lam_bridge_adds_up():
     facts = extract_income_statement(CHUNKS, "lrcx-10k-fy2025")
     b = net_income_bridge(facts, 2025)
     items = [d["item"] for d in b["drivers"]]
-    assert "sg_a" in items and "marketing_selling" not in items  # 없는 항목은 0 막대로 그리지 않는다
+    assert "sg_a" in items and "marketing_selling" not in items  # missing items are not drawn as 0 bars
 
 
 CF1 = """| | 2025 | 2024 |
@@ -108,14 +108,14 @@ CF2 = """| | 2025 | 2024 |
 
 
 def test_cash_flow_continues_on_the_next_page():
-    """재무활동 부분은 다음 쪽에 있고 항목이 3개뿐이다. 첫 쪽에 이어지면 같이 읽는다."""
+    """The financing section is on the next page with only 3 items. When it continues from the first page, it is read along with it."""
     from extract import extract_cash_flow
     cf = [{**chunk(400, CF1, page=41), "heading": "(in thousands)"}, {**chunk(401, CF2, page=42), "heading": ""}]
     v = {(f["item"], f["period"]): f["value"] for f in extract_cash_flow(cf, "lrcx-10k-fy2025")}
     assert v[("share_repurchases", 2025)] == -3422321 and v[("operating_cash_flow", 2025)] == 6173264
 
 
-# Lam 현금흐름표 청크 그대로: 머리가 두 줄('Year Ended' + 날짜)이고, 쪼개진 뒤 청크에는 날짜 줄이 없다
+# Lam's cash flow chunks as is: a two-line header ('Year Ended' + dates), and later chunks of the split have no date line
 Y1 = "|  | Year Ended |  |  |\n| --- | --- | --- | --- |\n"
 DATES = "|  | June 29, 2025 | June 30, 2024 | June 25, 2023 |\n"
 C178 = Y1 + DATES + """| CASH FLOWS FROM OPERATING ACTIVITIES: |  |  |  |
@@ -139,17 +139,17 @@ C180 = Y1 + DATES + """| CASH FLOWS FROM FINANCING ACTIVITIES: |  |  |  |
 def test_lam_cash_flow_two_row_header_and_split_chunks():
     from extract import check_cross_statement, extract_cash_flow, table_years
     assert table_years(C178) == [2025, 2024, 2023]
-    assert table_years(C179) is None  # 뒤 청크에는 연도가 없다
+    assert table_years(C179) is None  # the later chunk has no years
     cf = [{**chunk(i, t, page=pg), "heading": "(in thousands)"}
           for i, t, pg in [(178, C178, 41), (179, C179, 41), (180, C180, 42)]]
     facts = extract_cash_flow(cf, "lrcx-10k-fy2025")
     v = {(f["item"], f["period"]): f["value"] for f in facts}
-    assert v[("investing_cash_flow", 2025)] == -708092  # 앞 청크의 연도를 이어받았다
+    assert v[("investing_cash_flow", 2025)] == -708092  # inherited the previous chunk's years
     assert v[("share_repurchases", 2024)] == -2842807
     assert v[("capital_expenditures", 2023)] == -501568
     assert {f["unit"] for f in facts} == {"USD_thousands"}
     income = extract_income_statement(CHUNKS, "lrcx-10k-fy2025")
-    assert check_cross_statement(income + facts) == []  # 두 표의 순이익이 같다
+    assert check_cross_statement(income + facts) == []  # net income matches across the two tables
 
 
 def test_full_lam_document_has_no_gaps():

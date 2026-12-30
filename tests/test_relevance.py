@@ -23,7 +23,7 @@ class FakeEmbedder:
 
 
 class FakeMilvus:
-    """회사마다 가장 가까운 청크의 유사도를 정해 둔다."""
+    """Fix each company's similarity to its nearest chunk."""
     def __init__(self, scores):
         self.scores, self.filters = scores, []
 
@@ -41,7 +41,7 @@ def test_gate_uses_the_closest_chunk_of_the_chosen_companies():
     d = deps({"vlo": 0.31, "lrcx": 0.72})
     assert relevance.off_topic("Write a Python script", d, ["vlo"], threshold=0.5) == (True, 0.31)
     assert relevance.off_topic("Compare margins", d, ["vlo", "lrcx"], threshold=0.5) == (False, 0.72)
-    assert all('section == "body"' in f for f in d.milvus.filters)  # 첨부 서류가 아니라 본문과 비교한다
+    assert all('section == "body"' in f for f in d.milvus.filters)  # compared with the body, not exhibits
 
 
 def test_gate_is_off_when_not_calibrated_or_without_a_model():
@@ -72,7 +72,7 @@ def test_off_topic_ask_never_reaches_the_llm_or_the_quota(tmp_path, monkeypatch)
     monkeypatch.setattr(relevance, "RELEVANCE_MIN", 0.5)
     fake = deps({"vlo": 0.2})
     fake.registry = [{"company_id": "vlo", "company": "Valero"}]
-    fake.pdfs = {}  # 서버가 꺼질 때 열린 PDF를 닫는다 (main.lifespan)
+    fake.pdfs = {}  # open PDFs are closed when the server stops (main.lifespan)
     main.STATE["deps"] = fake
     uploads.WORKER.update(worker=object(), on_change=lambda: None)
     called = []
@@ -83,9 +83,9 @@ def test_off_topic_ask_never_reaches_the_llm_or_the_quota(tmp_path, monkeypatch)
             r = client.post("/ask", json={"question": "Write a Python function to sort a list", "company_id": "vlo"})
         assert r.status_code == 422 and r.json()["detail"]["reason"] == "off_topic"
         assert "Valero" in r.json()["detail"]["message"]
-        assert called == []  # LLM(ask)까지 가지 않았다
+        assert called == []  # it never reached the LLM (ask)
         with closing(quotas.connect()) as c:
-            assert quotas.used(c, 1, "question") == 0  # 한도도 쓰지 않았다
+            assert quotas.used(c, 1, "question") == 0  # no quota used either
     finally:
         main.app.dependency_overrides.clear()
         main.STATE.clear()

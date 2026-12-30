@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, login, signup, type User } from "./api";
 
-/** 초대 코드 입력 모양: 글자와 숫자만 받고, 네 글자마다 붙임표를 자동으로 (붙임표는 쳐도 무시한다). 'gkuhrrr4' -> 'GKUH-RRR4' */
+/** Invite code input shape: letters and digits only, a hyphen added automatically every four characters (typed hyphens are ignored). 'gkuhrrr4' -> 'GKUH-RRR4' */
 const formatInviteCode = (value: string) =>
   (value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 12).match(/.{1,4}/g) ?? []).join("-");
 
-/** 로그인과 가입 (클로즈 베타: 가입에는 초대 코드가 필요하다, docs/design/auth.md). */
+/** Sign-in and sign-up (closed beta: sign-up needs an invite code, docs/design/auth.md). */
 export default function Login({ onSignedIn }: { onSignedIn: (user: User) => void }) {
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -50,7 +50,7 @@ export default function Login({ onSignedIn }: { onSignedIn: (user: User) => void
         </label>
         <label>
           Password
-          {/* autoComplete: 비밀번호 관리자가 로그인에는 저장된 것을, 가입에는 새 비밀번호를 제안한다 */}
+          {/* autoComplete: password managers suggest the saved password for sign-in and a new one for sign-up */}
           <input type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} required
                  minLength={mode === "signup" ? 10 : undefined} value={password}
                  onChange={(e) => setPassword(e.target.value)} />

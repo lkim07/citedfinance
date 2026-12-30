@@ -32,13 +32,13 @@ def doc(connect, doc_id="lrcx-10k-fy2025"):
 
 
 def test_cancel_while_parsing_stops_before_the_next_step(db):
-    """사용자가 파싱 도중 취소했다: 파싱은 끝까지 가지만 청킹은 시작하지 않고, 만든 것을 지운다."""
+    """The user cancelled during parsing: parsing runs to the end, but chunking never starts, and what was made is deleted."""
     log, removed = [], []
 
     def cancel_during_parsing(name):
         if name == "parsing":
             with db() as c:
-                store.mark_deleting(c, "lrcx-10k-fy2025")  # API가 하는 일: 표시만
+                store.mark_deleting(c, "lrcx-10k-fy2025")  # what the API does: only marks it
 
     assert run("lrcx-10k-fy2025", steps(log, cancel_during_parsing), db, remover=removed.append) == "deleted"
     assert log == ["parsing"]
@@ -49,7 +49,7 @@ def test_cancel_while_parsing_stops_before_the_next_step(db):
 def test_the_next_step_cannot_overwrite_a_cancel(db):
     with db() as c:
         store.mark_deleting(c, "lrcx-10k-fy2025")
-        assert store.advance(c, "lrcx-10k-fy2025", "chunking") is False  # 원자적 조건부 UPDATE
+        assert store.advance(c, "lrcx-10k-fy2025", "chunking") is False  # atomic conditional UPDATE
         assert store.get_document(c, "lrcx-10k-fy2025")["status"] == "deleting"
 
 
@@ -63,7 +63,7 @@ def test_queued_delete_of_a_ready_document(db):
 
 
 def test_failed_removal_keeps_the_row_marked_for_retry(db):
-    """지우다가 오류가 나도 '지우기 중'으로 남는다: 재시작하면 워커가 다시 시도한다 (ready로 돌아가지 않는다)."""
+    """Even if deleting fails, it stays 'deleting': after a restart the worker tries again (it never goes back to ready)."""
     with db() as c:
         store.set_status(c, "lrcx-10k-fy2025", "ready")
         store.mark_deleting(c, "lrcx-10k-fy2025")
@@ -85,7 +85,7 @@ def test_folder_marked_for_deletion_goes_with_its_last_document(db):
         store.mark_deleting(c, "lrcx-10k-fy2025")
         store.mark_deleting(c, "lrcx-10k-fy2024")
     w = Worker(steps([]), connect=db, remover=lambda d: None)
-    assert sorted(w.start()) == ["lrcx-10k-fy2024", "lrcx-10k-fy2025"]  # 재시작해도 마저 지운다
+    assert sorted(w.start()) == ["lrcx-10k-fy2024", "lrcx-10k-fy2025"]  # deletion finishes even after a restart
     w.stop(timeout=5)
     with db() as c:
         assert store.list_companies(c) == []
@@ -98,7 +98,7 @@ def test_document_deleted_while_queued_is_skipped(db):
 
 
 def test_move_deletes_the_original_only_after_the_copy_is_ready(db):
-    """옮기기: 새 폴더의 문서가 ready가 된 바로 뒤에 옛 문서를 지운다. 그 전에는 옛 문서가 그대로 쓰인다."""
+    """Move: the old document is deleted right after the new folder's document becomes ready. Until then the old one stays in use."""
     with db() as c:
         store.set_status(c, "lrcx-10k-fy2025", "ready")
         store.add_company(c, "test", "Test")
@@ -108,7 +108,7 @@ def test_move_deletes_the_original_only_after_the_copy_is_ready(db):
     seen = []
 
     def check_original_still_ready(name):
-        seen.append(doc(db)["status"])  # 새 문서가 처리되는 동안 옛 문서는
+        seen.append(doc(db)["status"])  # while the new document is processed, the old one is
 
     removed = []
     assert run("test-10k-fy2025", steps([], check_original_still_ready), db, remover=removed.append) == "ready"
@@ -130,7 +130,7 @@ def test_failed_move_keeps_the_original(db):
             raise RuntimeError("milvus down")
 
     assert run("test-10k-fy2025", steps([], boom), db, remover=lambda d: None) == "failed"
-    assert doc(db)["status"] == "ready"  # 옛 문서는 그대로: 다시 시도해서 ready가 되면 그때 지운다
+    assert doc(db)["status"] == "ready"  # the old document stays: it is deleted once a retry makes the new one ready
 
 
 def test_restart_note_and_number_warnings_do_not_survive_reprocessing(db):

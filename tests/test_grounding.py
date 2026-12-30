@@ -1,4 +1,4 @@
-"""계산 출처와 숫자 검사 테스트 (OpenAI/Milvus 없이)."""
+"""Tests for computed sources and the number check (no OpenAI/Milvus)."""
 from types import SimpleNamespace as NS
 
 from extract import extract_income_statement
@@ -30,7 +30,7 @@ def test_numbers_of_ignores_years_and_formatting():
 
 
 def test_numbers_of_ignores_form_names():
-    # 첫 실행에서 "The FY2025 10-K says ..."의 10이 '출처에 없는 숫자'로 잡혔다
+    # On the first run the 10 in "The FY2025 10-K says ..." was caught as a 'number not in the source'
     assert numbers_of("The FY2025 10-K and the 8-K, 10-Q and DEF 14A filings report 659 million.") == {"659"}
 
 
@@ -43,8 +43,8 @@ def test_ungrounded_numbers_flags_numbers_missing_from_cited_sources():
               {"chunk_id": "c2", "text": "Gross profit 13,808 12,897"}]
     answer = NS(sentences=[
         sentence("The tax provision rose from $975 million to $2,273 million.", ["c1"]),
-        sentence("The tax provision rose by about $1.3 billion.", ["c1"]),          # 반올림: 출처에 없음
-        sentence("Gross profit was 13,808.", ["c1"]),                               # 다른 청크의 숫자
+        sentence("The tax provision rose by about $1.3 billion.", ["c1"]),          # rounded: not in the source
+        sentence("Gross profit was 13,808.", ["c1"]),                               # a number from another chunk
         sentence("Taxes rose by 1,298, more than gross profit's 911 gain.", ["c1"], inferred=True),
     ])
     problems = ungrounded_numbers(answer, chunks)

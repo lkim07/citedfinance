@@ -1,4 +1,4 @@
-"""답변 기록 (Phase 10-7): 저장, 목록, '문서가 바뀐 뒤의 옛 답' 표시, 폴더를 지우면 같이 지우기."""
+"""Answer history (Phase 10-7): saving, listing, marking 'old answers from before the documents changed', deleting along with the folder."""
 
 
 import pytest
@@ -32,7 +32,7 @@ def conn(tmp_path, monkeypatch):
 def test_saved_answer_comes_back_exactly(conn):
     aid = store.add_answer(conn, "ask", ["vlo"], "Why?", ANSWER)
     got = store.get_answer(conn, aid)
-    assert got["response"] == ANSWER  # 하이라이트 좌표까지 그대로: 다시 계산하지 않는다
+    assert got["response"] == ANSWER  # highlight coordinates included, as is: nothing is recomputed
     assert got["stale"] is False and got["company_ids"] == ["vlo"]
 
 
@@ -42,7 +42,7 @@ def test_new_document_makes_old_answers_stale(conn):
     store.add_document(conn, {"doc_id": "vlo-10q-2026-09-30", "company_id": "vlo", "doc_type": "10-Q",
                               "fiscal_year": 2026, "file": "c.pdf", "sha256": "c" * 64}, status="ready")
     assert store.get_answer(conn, aid)["stale"] is True
-    assert store.get_answer(conn, lam)["stale"] is False  # 다른 회사의 답은 그대로
+    assert store.get_answer(conn, lam)["stale"] is False  # another company's answer is unaffected
 
 
 def test_renaming_does_not_make_answers_stale(conn):
@@ -54,7 +54,7 @@ def test_renaming_does_not_make_answers_stale(conn):
 def test_reprocessing_makes_answers_stale(conn, monkeypatch):
     aid = store.add_answer(conn, "ask", ["vlo"], "Why?", ANSWER)
     monkeypatch.setattr(store, "now", lambda: "2099-01-01T00:00:00+00:00")
-    store.set_status(conn, "vlo-10k-fy2025", "ready")  # 다시 처리가 끝났다: 숫자가 바뀌었을 수 있다
+    store.set_status(conn, "vlo-10k-fy2025", "ready")  # reprocessing finished: the numbers may have changed
     assert store.get_answer(conn, aid)["stale"] is True
 
 
@@ -64,7 +64,7 @@ def test_lists_are_per_folder_and_newest_first(conn):
     store.add_answer(conn, "ask", ["lrcx"], "lam", ANSWER)
     c = store.add_answer(conn, "compare", ["vlo", "lrcx"], "compare", ANSWER)
     assert [x["id"] for x in store.list_answers(conn, "ask", "vlo")] == [b, a]
-    assert "response" not in store.list_answers(conn, "ask", "vlo")[0]  # 목록은 가볍게
+    assert "response" not in store.list_answers(conn, "ask", "vlo")[0]  # lists stay light
     assert [x["id"] for x in store.list_answers(conn, "compare")] == [c]
 
 
@@ -75,7 +75,7 @@ def test_deleting_a_folder_deletes_its_answers(conn):
     store.delete_document(conn, "lrcx-10k-fy2025")
     store.delete_company(conn, "lrcx")
     left = conn.execute("SELECT id FROM answers").fetchall()
-    assert [r["id"] for r in left] == [keep]  # Lam이 들어간 비교 답도 지웠다
+    assert [r["id"] for r in left] == [keep]  # the comparison answer involving Lam was deleted too
 
 
 def test_api(conn):
@@ -97,7 +97,7 @@ def test_save_failure_does_not_break_the_answer(monkeypatch):
     assert history.save("ask", ["vlo"], "Why?", ANSWER) is None
 
 def test_answers_belong_to_the_user_who_asked(conn):
-    """다른 사용자의 질문 기록은 목록에도 없고, id로 열어도 없는 것과 같다 (Phase 11-3)."""
+    """Other users' question history is neither listed nor openable by id; it is the same as missing (Phase 11-3)."""
     app = FastAPI()
     app.include_router(history.router)
     mine = history.save("ask", ["vlo"], "mine", ANSWER, user_id=1)
@@ -107,7 +107,7 @@ def test_answers_belong_to_the_user_who_asked(conn):
     assert [a["id"] for a in client.get("/answers", params={"kind": "ask", "company_id": "vlo"}).json()] == [mine]
     assert client.get(f"/answers/{theirs}").status_code == 404
     app.dependency_overrides.clear()
-    assert client.get("/answers", params={"kind": "ask"}).status_code == 401  # 로그인하지 않으면 아무것도
+    assert client.get("/answers", params={"kind": "ask"}).status_code == 401  # nothing without sign-in
 
 
 def test_users_delete_their_own_history(conn):
@@ -121,8 +121,8 @@ def test_users_delete_their_own_history(conn):
     history.save("compare", ["vlo", "lrcx"], "both", ANSWER, user_id=1)
     theirs = history.save("ask", ["vlo"], "theirs", ANSWER, user_id=2)
     assert client.delete(f"/answers/{a}").status_code == 204
-    assert client.delete(f"/answers/{theirs}").status_code == 404  # 남의 기록은 지울 수 없다 (없는 것과 같다)
-    assert client.delete("/answers", params={"kind": "ask", "company_id": "vlo"}).json() == {"deleted": 1}  # b만
+    assert client.delete(f"/answers/{theirs}").status_code == 404  # someone else's records cannot be deleted (same as missing)
+    assert client.delete("/answers", params={"kind": "ask", "company_id": "vlo"}).json() == {"deleted": 1}  # only b
     left = {(r["kind"], r["question"]) for r in conn.execute("SELECT kind, question FROM answers")}
-    assert left == {("ask", "lam"), ("compare", "both"), ("ask", "theirs")}  # 다른 폴더, 비교, 남의 것은 그대로
+    assert left == {("ask", "lam"), ("compare", "both"), ("ask", "theirs")}  # other folders, comparisons and other people's records stay
     assert b not in [r["id"] for r in conn.execute("SELECT id FROM answers")]

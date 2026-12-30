@@ -1,14 +1,14 @@
-"""라우터 비교: 규칙 / LLM / 계단식 (decision 026).
+"""Router comparison: rules / LLM / cascade (decision 026).
 
-정답 라벨은 golden에서 만든다:
-- 문서 종류: 근거(evidence)의 원래 위치가 있는 문서들의 종류. 답 없는 질문은 area가 Proxy면 DEF 14A, 아니면 10-K
-- 질문 유형: type 필드 (답 없는 질문은 채점하지 않는다)
+Gold labels are built from golden:
+- Document type: the types of the documents holding the evidence's original locations. For unanswerable questions, DEF 14A if area is Proxy, otherwise 10-K
+- Question type: the type field (unanswerable questions are not scored)
 
-LLM은 질문마다 한 번만 부르고 결과를 재사용한다: 계단식의 비용 = 규칙이 확신하지 못한 질문의 LLM 비용.
+The LLM is called once per question and the result reused: the cascade's cost = the LLM cost of questions the rules were not sure about.
 
 Usage:
     uv run --project backend --env-file .env python evals/eval_router.py --note "first comparison"
-    ROUTER_MODEL=<더 작은 모델> ... 로 분류기 모델만 바꿀 수 있다 (없으면 OPENAI_MODEL)
+    ROUTER_MODEL=<smaller model> ... changes only the classifier model (OPENAI_MODEL if unset)
 """
 
 import argparse
@@ -37,7 +37,7 @@ def gold_doc_types(q: dict, type_of: dict) -> list[str]:
 
 
 def score(rows: list[dict], key: str) -> dict:
-    """rows: 질문마다 {"gold_docs", "gold_type", key: 분류}"""
+    """rows: per question {"gold_docs", "gold_type", key: classification}"""
     exact = sum(r[key]["doc_types"] == r["gold_docs"] for r in rows)
     covers = sum(set(r["gold_docs"]) <= set(r[key]["doc_types"]) for r in rows)
     typed = [r for r in rows if r["gold_type"] != "unanswerable"]

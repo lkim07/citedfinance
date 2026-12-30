@@ -1,4 +1,4 @@
-"""Milvus Lite + 임베딩 모델이 이 컴퓨터에서 돌아가는지 확인한다."""
+"""Check that Milvus Lite + the embedding model run on this computer."""
 from pymilvus import MilvusClient
 from sentence_transformers import SentenceTransformer
 
@@ -8,11 +8,11 @@ docs = [
     "We approved a workforce reduction plan affecting about 4% of employees.",
 ]
 
-model = SentenceTransformer("BAAI/bge-small-en-v1.5")  # 처음 실행 때 모델을 내려받는다
+model = SentenceTransformer("BAAI/bge-small-en-v1.5")  # downloads the model on first run
 vectors = model.encode(docs, normalize_embeddings=True)
-print("vector shape:", vectors.shape)  # (문장 수, 차원 수)
+print("vector shape:", vectors.shape)  # (number of sentences, dimensions)
 
-client = MilvusClient("data/smoke.db")  # 파일 경로를 주면 Milvus Lite로 동작한다
+client = MilvusClient("data/smoke.db")  # given a file path, it runs as Milvus Lite
 if client.has_collection("smoke"):
     client.drop_collection("smoke")
 client.create_collection("smoke", dimension=vectors.shape[1], metric_type="COSINE")

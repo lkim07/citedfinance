@@ -1,7 +1,7 @@
-"""Valero (정유사) 10-K 추출: 내용으로 표 찾기, LLM 라벨 매핑과 그 검사, 브리지 일반화 (Phase 10-1b).
+"""Valero (refiner) 10-K extraction: finding tables by content, LLM label mapping and its checks, generalizing the bridge (Phase 10-1b).
 
-표 텍스트는 실제 청크(vlo-10k-fy2025 c0239, c0240, c0249~c0251)를 그대로 붙였다.
-LLM은 가짜 mapper로 바꿔 끼운다: 테스트가 보는 것은 'LLM이 무엇을 답하든 코드가 받아들이는 규칙'이다.
+The table text is pasted from the real chunks (vlo-10k-fy2025 c0239, c0240, c0249-c0251) as is.
+The LLM is swapped for a fake mapper: what the tests check is 'the rules by which code accepts whatever the LLM answers'.
 """
 
 import json
@@ -119,7 +119,7 @@ C0251 = r"""|  | Year Ended December 31,<br/>2025 | Year Ended December 31,<br/>
 | Cash, cash equivalents, and restricted cash at end of year (a) | $ 4,865 | $ 4,829 | $ 5,424 |
 """
 
-# 함정 1: MD&A 요약표. 매출, 영업이익, 순이익, EPS는 있지만 주식 수가 없다 -> 손익계산서 후보가 아니다
+# Trap 1: the MD&A summary table. It has revenue, operating income, net income and EPS but no share count -> not an income statement candidate
 MDNA = r"""|  | 2025 | 2024 |
 | --- | --- | --- |
 | Revenues | $ 122,687 | $ 129,881 |
@@ -129,7 +129,7 @@ MDNA = r"""|  | 2025 | 2024 |
 | Net income | 2,246 | 3,006 |
 | Earnings per common share – assuming dilution | $ 7.57 | $ 8.58 |
 """
-# 함정 2: 바로 다음 쪽의 포괄손익계산서. 'Net income'과 'income tax'가 있다 -> 이어 붙이면 안 된다
+# Trap 2: the comprehensive income statement on the very next page. It has 'Net income' and 'income tax' -> must not be appended
 COMPREHENSIVE = r"""|  | Year Ended December 31,<br/>2025 | Year Ended December 31,<br/>2024 | Year Ended December 31,<br/>2023 |
 | --- | --- | --- | --- |
 | Net income | $ 2,246 | $ 3,006 | $ 9,149 |
@@ -156,12 +156,12 @@ CHUNKS = [
     chunk("c0251", 80, C0251, CF_UNIT),
 ]
 
-# 사람이 표를 보고 만든 정답 (evals/label_truth_vlo.json과 같다). 여기 없는 라벨의 정답은 '키 없음'
+# The answer key a person made from the table (same as evals/label_truth_vlo.json). Labels not here have 'no key' as the answer
 TRUTH = json.loads((ROOT / "evals" / "label_truth_vlo.json").read_text(encoding="utf-8"))
 
 
 def fake_mapper(answers):
-    """LLM 대신: 정해 둔 답을 돌려주고, 무엇을 물었는지 기록한다."""
+    """Instead of the LLM: return fixed answers and record what was asked."""
     calls = []
 
     def mapper(statement, rows, keys):
@@ -183,7 +183,7 @@ def by(facts, statement="income_statement"):
 
 def test_finds_statements_by_content_not_decoys():
     rows = extract.read_statement(CHUNKS, "income_statement")
-    assert {r["page"] for r in rows} == {77}  # MD&A(45)도, 포괄손익(78)도 아니다
+    assert {r["page"] for r in rows} == {77}  # neither MD&A (45) nor comprehensive income (78)
     assert {r["page"] for r in extract.read_statement(CHUNKS, "cash_flow")} == {80}
 
 
@@ -196,15 +196,15 @@ def test_merged_header_cells_give_years_and_footnotes_are_stripped():
 
 def test_same_label_inside_and_outside_cost_of_sales_stay_apart():
     labels = {r["label"] for r in extract.read_statement(CHUNKS, "income_statement")}
-    assert "Cost of sales: Depreciation and amortization expense" in labels  # 3,095 (원가 안)
-    assert "Depreciation and amortization expense" in labels  # 63 (원가 밖): 'Total cost of sales'에서 섹션이 끝난다
+    assert "Cost of sales: Depreciation and amortization expense" in labels  # 3,095 (inside cost of sales)
+    assert "Depreciation and amortization expense" in labels  # 63 (outside cost of sales): the section ends at 'Total cost of sales'
 
 
 def test_without_mapper_checks_fail_and_nothing_is_learned(label_map):
     facts, errors, gaps = extract.extract_document(DOC, CHUNKS, label_map_path=label_map)
     assert errors and "income statement not found" not in errors
-    # 처음엔 Revenues가 없어서 매출 검산이 실패했다. Alphabet(2026-12) 뒤로 Revenues는 사전에 있다:
-    # 이제는 영업비용(손상차손 등)과 세전이익 라벨을 몰라서 실패한다
+    # At first Revenues was missing and the revenue check failed. Since Alphabet (2026-12), Revenues is in the dictionary:
+    # now it fails because the operating expense (impairment, etc.) and pretax income labels are unknown
     assert any("operating_income" in e or "pretax_income" in e for e in errors)
     assert not label_map.exists()
 
@@ -216,9 +216,9 @@ def test_llm_mapping_accepted_when_checks_pass(label_map):
     v = by(facts)
     assert v[("net_revenue", 2025)]["value"] == 122687
     assert sum(f["value"] for (i, p), f in v.items() if i.startswith("cost_component_") and p == 2025) == 117255
-    assert v[("interest_expense", 2025)]["value"] == 556  # (556) -> 비용은 양수: 검산으로 정했다
+    assert v[("interest_expense", 2025)]["value"] == 556  # (556) -> expenses are positive: decided by the check
     assert v[("tax_provision", 2025)]["value"] == 759
-    assert v[("noncontrolling_interests", 2025)]["value"] == -102  # 그 해 비지배지분은 손실
+    assert v[("noncontrolling_interests", 2025)]["value"] == -102  # noncontrolling interests were a loss that year
     assert v[("net_income_attributable", 2025)]["value"] == 2348
     assert v[("eps_diluted", 2025)]["value"] == 7.57 and v[("shares_diluted", 2025)]["unit"] == "shares_millions"
     cf = by(facts, "cash_flow")
@@ -226,8 +226,8 @@ def test_llm_mapping_accepted_when_checks_pass(label_map):
     assert cf[("share_repurchases", 2025)]["value"] == -2598
     learned = json.loads(label_map.read_text(encoding="utf-8"))
     assert learned["income_statement"]["Asset impairment loss"] == "impairment"
-    assert "Revenues" not in learned["income_statement"]  # 사전 라벨이 됐다 (Alphabet, 2026-12)
-    assert "Net income" not in learned["income_statement"]  # 사전에 있는 라벨은 묻지도 남기지도 않는다
+    assert "Revenues" not in learned["income_statement"]  # it became a dictionary label (Alphabet, 2026-12)
+    assert "Net income" not in learned["income_statement"]  # dictionary labels are neither asked about nor saved
     assert all("Net income" not in rows for _, rows in mapper.calls)
 
 
@@ -248,14 +248,14 @@ def swapped_truth():
 
 def test_swap_passes_the_checks_but_not_the_keyword_guard(label_map):
     answers, ga, other = swapped_truth()
-    # 검산만으로는 못 잡는다: 둘 다 영업이익에서 빼는 항목이라 합이 같다
+    # The checks alone cannot catch it: both are subtracted from operating income, so the sum is the same
     facts, _, conflicts = extract.extract_all(CHUNKS, DOC, answers)
     assert extract.evaluate(facts, conflicts) == ([], [])
-    # 키다운 단어 검사가 잡는다
+    # The key word check catches it
     accepted, rejected = extract.screen(answers)
     assert ga not in accepted["income_statement"] and other not in accepted["income_statement"]
     assert len(rejected) == 2
-    # 거절된 두 줄이 빠지면 영업이익 검산이 틀린다 -> 전체를 받아들이지 않는다
+    # Without the two rejected lines the operating income check fails -> the whole set is rejected
     facts, errors, gaps = extract.extract_document(DOC, CHUNKS, fake_mapper(answers), label_map_path=label_map)
     assert any("not accepted" in e for e in errors)
     assert not label_map.exists()
@@ -264,12 +264,12 @@ def test_swap_passes_the_checks_but_not_the_keyword_guard(label_map):
 def test_vie_capex_and_excise_tax_are_rejected(label_map):
     answers = json.loads(json.dumps(TRUTH))
     cf = answers["cash_flow"]
-    cf["Diamond Green Diesel Holdings LLC (DGD)"] = "capital_expenditures"  # 키다운 단어가 없다
-    cf["Payment of excise tax on purchases of common stock for treasury"] = "share_repurchases"  # 한 키에 두 줄
+    cf["Diamond Green Diesel Holdings LLC (DGD)"] = "capital_expenditures"  # no word fitting the key
+    cf["Payment of excise tax on purchases of common stock for treasury"] = "share_repurchases"  # two lines for one key
     accepted, rejected = extract.screen(answers)
     assert "Diamond Green Diesel Holdings LLC (DGD)" not in accepted["cash_flow"]
     assert "share_repurchases" not in accepted["cash_flow"].values()
-    # 자사주 매입이 빠지면 빠진 항목 검사에 걸린다 -> 받아들이지 않는다 (조용히 틀린 값을 넣지 않는다)
+    # Without share repurchases the missing-item check trips -> rejected (no silently wrong values)
     facts, errors, gaps = extract.extract_document(DOC, CHUNKS, fake_mapper(answers), label_map_path=label_map)
     note = next(e for e in errors if "not accepted" in e)
     assert "share_repurchases" in note
@@ -316,7 +316,7 @@ def test_summary_gross_margin_fallback_and_waterfall_totals(vlo_facts):
 
 
 def test_llm_mapper_sends_labels_and_drops_renamed_ones():
-    """진짜 OpenAI 대신 같은 모양의 가짜 클라이언트: 무엇을 보내고 어떻게 받는지만 본다."""
+    """A fake client with the same shape instead of real OpenAI: checks only what is sent and how it is received."""
     from types import SimpleNamespace
 
     from label_map import Mapping, Mappings, llm_mapper
@@ -327,7 +327,7 @@ def test_llm_mapper_sends_labels_and_drops_renamed_ones():
         sent.update(kwargs)
         return SimpleNamespace(output_parsed=Mappings(mappings=[
             Mapping(label="Revenues", key="net_revenue"),
-            Mapping(label="Total revenues", key="net_revenue"),  # 묻지 않은 라벨: 버린다
+            Mapping(label="Total revenues", key="net_revenue"),  # a label that was not asked about: dropped
         ]))
 
     llm = SimpleNamespace(responses=SimpleNamespace(parse=parse))
@@ -339,7 +339,7 @@ def test_llm_mapper_sends_labels_and_drops_renamed_ones():
     assert sent["text_format"] is Mappings and sent["model"] == "test-model"
 
 
-# ---------- Ask의 "왜 순이익이 변했나" (decompose): 매출총이익 없는 회사의 막대에도 검색어가 있어야 한다 ----------
+# ---------- Ask's "why did net income change" (decompose): bars of companies without gross profit need queries too ----------
 
 sys.path.insert(0, str(ROOT / "backend" / "rag"))
 import decompose  # noqa: E402
@@ -356,7 +356,7 @@ def test_decompose_plans_valero_bridge_from_the_10k(vlo_facts):
         return vlo_facts
 
     p = decompose.plan("Why did net income change in the latest fiscal year?", REGISTRY, facts_loader=loader)
-    assert loaded == [DOC]  # 10-Q가 더 최신이어도 브리지는 10-K에서
+    assert loaded == [DOC]  # even if a 10-Q is newer, the bridge comes from the 10-K
     assert p["year"] == 2025
     items = [d["item"] for d in p["drivers"]]
     assert "cost_of_products_sold" in items or "net_revenue" in items

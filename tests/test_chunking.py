@@ -1,4 +1,4 @@
-"""chunk.py의 순수 함수 테스트. 모델 없이, 단어 수를 토큰 수 대신 쓴다."""
+"""Tests for chunk.py's pure functions. No model; word counts stand in for token counts."""
 from chunk import clean_heading, compact_table, is_caption, is_label_row, split_table
 
 
@@ -45,10 +45,10 @@ def test_split_table_repeats_header_and_section_label():
     assert len(pieces) > 1
     for piece in pieces:
         assert piece.startswith("| Fiscal Year | 2025 | 2024 |\n| --- | --- | --- |")
-    # 주식 수 Diluted 행이 든 조각에는 그 섹션 행도 같이 있어야 한다
+    # A piece with the share count Diluted row must also have that section row
     shares_piece = next(p for p in pieces if "| Diluted | 808 | 834 |" in p)
     assert "Weighted average number of shares:" in shares_piece
-    # 조각이 섹션 행으로 끝나면 안 된다 (내용 없이 매달린 섹션 행)
+    # A piece must not end in a section row (a section row dangling with no content)
     for piece in pieces:
         assert not is_label_row(piece.split("\n")[-1])
 
@@ -58,7 +58,7 @@ def test_small_table_is_not_split():
 
 
 def test_overlong_heading_is_kept_as_text():
-    """Lam 10-K: 파서가 672자짜리 문단을 제목으로 분류했다. 제목으로 쓰면 내용이 청크에서 사라진다."""
+    """Lam 10-K: the parser classified a 672-character paragraph as a heading. Used as a heading, its content would vanish from the chunk."""
     from chunk import MAX_HEADING, make_chunks
 
     long_para = "Our results depend on " + "customer investment in wafer fabrication equipment " * 12
@@ -70,5 +70,5 @@ def test_overlong_heading_is_kept_as_text():
     doc = {"doc_id": "lrcx-10k-fy2025", "company": "Lam Research", "fiscal_year": 2025, "doc_type": "10-K"}
     chunks = make_chunks(pages, count, doc)
     assert len(chunks) == 1
-    assert chunks[0]["heading"] == "Risk Factors"  # 진짜 제목은 그대로
-    assert "wafer fabrication equipment" in chunks[0]["text"]  # 내용이 살아 있다
+    assert chunks[0]["heading"] == "Risk Factors"  # the real heading stays
+    assert "wafer fabrication equipment" in chunks[0]["text"]  # the content survives

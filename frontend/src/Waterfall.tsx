@@ -1,21 +1,21 @@
-// 순이익 워터폴을 SVG로 직접 그린다.
-// 막대마다 서버가 계산한 start/end(누적 높이)를 그대로 쓴다. 이 컴포넌트는 "값 -> 화면 좌표"만 한다.
+// Draws the net income waterfall directly in SVG.
+// Each bar uses the start/end (cumulative height) the server computed as is. This component only does "value -> screen coordinates".
 import type { Bar, Unit } from "./api";
 import { formatMoney, unitName } from "./api";
 
-const BASE_W = 720; // 막대가 적을 때의 viewBox 폭. 실제 화면 폭은 CSS(width: 100%)가 정한다
-const MIN_SLOT = 64; // 막대 하나가 차지하는 최소 폭. 막대가 많으면(Valero 10개) 그림이 넓어지고 가로 스크롤이 생긴다
+const BASE_W = 720; // viewBox width with few bars. The actual screen width is set by CSS (width: 100%)
+const MIN_SLOT = 64; // minimum width per bar. With many bars (Valero has 10) the drawing widens and scrolls horizontally
 const PLOT_H = 206;
-const CHAR_W = 6.2; // 11px 글자 하나의 대략적인 폭 (라벨 자리 계산용)
-const ANGLE = 35; // 아래 라벨을 기울이는 각도
-const MAX_CHARS = 22; // 이보다 긴 라벨은 줄이고, 전체 이름은 마우스를 올리면 보인다
-const SCALE_FLOOR = 0.8; // 좁은 화면에서도 글자가 원래 크기의 80% 밑으로 작아지지 않게: 그 대신 스크롤
+const CHAR_W = 6.2; // approximate width of one 11px character (for label room)
+const ANGLE = 35; // angle of the slanted labels below
+const MAX_CHARS = 22; // longer labels are shortened; the full name shows on hover
+const SCALE_FLOOR = 0.8; // text never shrinks below 80% of its size on narrow screens: it scrolls instead
 const COLORS = { total: "#888780", up: "#2a78d6", down: "#e34948" };
 
 type Props = { bars: Bar[]; unit: Unit; selected: number | null; onSelect: (index: number) => void };
 
 export function Waterfall({ bars, unit, selected, onSelect }: Props) {
-  // 세로축 범위: 0부터 그리면 변화가 안 보인다. 가장 낮은 계단보다 조금 아래에서 자른다 (잘렸다고 표시한다)
+  // Vertical axis range: starting at 0 hides the change. Cut a little below the lowest step (and mark the cut)
   const lows = bars.flatMap((b) => (b.kind === "total" ? [b.end] : [b.start, b.end]));
   const highs = bars.flatMap((b) => [b.start, b.end]);
   const span = Math.max(...highs) - Math.min(...lows);
@@ -23,13 +23,13 @@ export function Waterfall({ bars, unit, selected, onSelect }: Props) {
   const yMin = Math.max(0, Math.floor((Math.min(...lows) - span * 0.25) / step) * step);
   const yMax = Math.ceil((Math.max(...highs) + span * 0.1) / step) * step;
 
-  // 라벨 길이에 맞춰 여백을 정한다: 기울인 글자가 왼쪽과 아래로 얼마나 나가는지 계산해서 잘리지 않게
+  // Margins fit the label lengths: compute how far slanted text reaches left and down so it is not clipped
   const names = bars.map((b) => fit(displayName(b)));
   const longest = Math.max(...names.map((n) => n.length)) * CHAR_W;
   const rad = (ANGLE * Math.PI) / 180;
   const W = Math.max(BASE_W, 56 + 12 + bars.length * MIN_SLOT);
   const slot0 = (W - 68) / bars.length;
-  const firstReach = names[0].length * CHAR_W * Math.cos(rad) - slot0 / 2; // 첫 라벨이 막대 중심에서 왼쪽으로 나가는 길이
+  const firstReach = names[0].length * CHAR_W * Math.cos(rad) - slot0 / 2; // how far the first label reaches left of its bar's center
   const PAD = { top: 24, right: 12, bottom: Math.ceil(longest * Math.sin(rad)) + 44, left: Math.max(56, Math.ceil(firstReach) + 8) };
   const H = PAD.top + PLOT_H + PAD.bottom;
   const plotW = W - PAD.left - PAD.right;
@@ -52,7 +52,7 @@ export function Waterfall({ bars, unit, selected, onSelect }: Props) {
         </g>
       ))}
       {yMin > 0 && (
-        // 축이 0에서 시작하지 않는다는 표시: 처음과 끝 막대는 실제로 0부터 서 있다
+        // A mark that the axis does not start at 0: the first and last bars really do stand from 0
         <text x={PAD.left} y={H - 8} className="axis-note">
           Axis starts at {formatMoney(yMin, unit)} (statement unit: {unitName(unit)}); total bars rise from 0.
         </text>
@@ -74,7 +74,7 @@ export function Waterfall({ bars, unit, selected, onSelect }: Props) {
               {names[i]}
             </text>
             {next && next.kind !== "total" && (
-              // 계단을 잇는 선: 이 막대가 끝난 높이 = 다음 막대가 시작하는 높이
+              // Lines joining the steps: where this bar ends = where the next bar starts
               <line x1={x + barW} x2={x + slot} y1={y(b.end)} y2={y(b.end)} className="connector" />
             )}
           </g>
@@ -85,8 +85,8 @@ export function Waterfall({ bars, unit, selected, onSelect }: Props) {
   );
 }
 
-// 키(item)로 짧은 이름을 정한다. 회사마다 원문 라벨이 달라도(Valero 'Net income (loss) attributable to
-// noncontrolling interests') 같은 항목은 같은 이름이 된다. 원문 전체는 막대에 마우스를 올리면 보인다
+// Short names come from the key (item). Even when companies' source labels differ (Valero 'Net income (loss) attributable to
+// noncontrolling interests'), the same item gets the same name. The full source label shows on hovering over the bar
 const SHORT: Record<string, string> = {
   net_revenue: "Revenue",
   cost_of_products_sold: "Cost of sales",

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 새 이미지로 바꾸고, 확인하고, 실패하면 되돌린다 (11-5c). 서버에서 root로 실행된다.
-# CI가 SSM Run Command로 부른다 (사람이 SSH로 들어갈 필요가 없다). 손으로도 같은 명령을 쓴다:
-#   sudo bash /opt/citedfinance/deploy.sh <tag>      예: sudo bash deploy.sh 2da541d
+# Switch to a new image, check it, and roll back on failure (11-5c). Runs as root on the server.
+# CI calls it through SSM Run Command (nobody needs to SSH in). The same command works by hand:
+#   sudo bash /opt/citedfinance/deploy.sh <tag>      e.g. sudo bash deploy.sh 2da541d
 #
-# 1. 지금 돌고 있는 이미지에 'previous' 이름표를 붙인다 (latest로 돌고 있었어도 이미지 id로 찾는다)
-# 2. 새 태그를 받아 앱 컨테이너만 바꾼다 (Caddy는 그대로: 인증서와 연결이 끊기지 않는다)
-# 3. smoke.sh로 실제 주소(Cloudflare 경유)의 /health를 확인한다: status ok, llm ok
-# 4. 실패하면 'previous'로 되돌리고 실패로 끝난다 (CI 작업이 빨간색이 된다)
+# 1. Tag the currently running image 'previous' (found by image id, even if it was running as latest)
+# 2. Pull the new tag and replace only the app container (Caddy stays: certificates and connections are not dropped)
+# 3. Check /health at the real address (through Cloudflare) with smoke.sh: status ok, llm ok
+# 4. On failure, go back to 'previous' and exit as failed (the CI job turns red)
 set -euo pipefail
 
 NEW="${1:?usage: deploy.sh <image tag>}"
@@ -26,10 +26,10 @@ TAG="$NEW" compose up -d app
 echo "deploy: started $NEW, checking $URL/health"
 
 if WAIT=240 bash ./smoke.sh "$URL" ok; then
-  # latest도 지금 것을 가리키게: 누가 TAG 없이 'compose up'을 해도 옛 이미지로 돌아가지 않는다
+  # Point latest at the current one too, so a 'compose up' without TAG does not go back to an old image
   docker tag "$IMAGE:$NEW" "$IMAGE:latest"
   echo "$NEW" > current-tag
-  # 디스크(30 GB) 관리: 지금 것과 previous, latest만 남기고 옛 커밋 태그는 지운다
+  # Disk (30 GB) housekeeping: keep only current, previous and latest, and delete old commit tags
   docker images "$IMAGE" --format '{{.Tag}}' | grep -vxE "latest|previous|$NEW" \
     | xargs -r -I{} docker rmi "$IMAGE:{}" >/dev/null 2>&1 || true
   docker image prune -f >/dev/null

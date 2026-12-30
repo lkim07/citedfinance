@@ -1,4 +1,4 @@
-"""테스트는 진짜 데이터 폴더를 쓰지 않는다 (conftest.py). 이 테스트가 그 약속을 지킨다."""
+"""Tests never use the real data folder (conftest.py). This test holds that promise."""
 
 from pathlib import Path
 

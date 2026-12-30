@@ -38,7 +38,7 @@ def make_data(root: Path) -> Path:
             "chunk_id": f"{DOC}:c000{i}", "doc_id": DOC, "doc_label": "FY2025 10-K", "doc_type": "10-K",
             "fiscal_year": 2025, "embed_text": f"Valero chunk {i}", "text": f"chunk {i}", "page": i, "section": "body",
             "heading": "", "type": "text", "locations": []}) for i in range(2)),
-        # 빠져야 하는 것들
+        # Things that must be left out
         "milvus.db": "locked binary", ".milvus.db.lock": "", f"parsed/{DOC}/llamaparse/page_1.json": "{}",
         "uploads/_tmp/half.pdf": "partial", "backups/old.tar.gz": "old",
     }
@@ -50,7 +50,7 @@ def make_data(root: Path) -> Path:
 
 def test_backup_keeps_what_costs_to_lose_and_skips_what_is_rebuilt(tmp_path):
     data = make_data(tmp_path)
-    reader = sqlite3.connect(data / "app.db")  # 서버가 열어 둔 상태처럼
+    reader = sqlite3.connect(data / "app.db")  # as if the server holds it open
     archive = backup.backup(data, tmp_path / "out", now=datetime(2026, 12, 15, 3, 15, tzinfo=timezone.utc))
     reader.close()
     assert archive.name == "data-20261215-031500.tar.gz" and not list((tmp_path / "out").glob("*.partial"))
@@ -88,7 +88,7 @@ class FakeMilvus:
 
 
 def test_restore_unpacks_and_rebuilds_the_search_index(tmp_path, monkeypatch):
-    pytest.importorskip("pymilvus")  # index.py가 쓴다 (CI에는 없다)
+    pytest.importorskip("pymilvus")  # used by index.py (not in CI)
     data = make_data(tmp_path)
     archive = backup.backup(data, tmp_path / "out")
     target = tmp_path / "restored"
@@ -98,20 +98,20 @@ def test_restore_unpacks_and_rebuilds_the_search_index(tmp_path, monkeypatch):
         assert c.execute("SELECT value FROM facts").fetchone()[0] == 1.5
     assert not (target / "milvus.db").exists()
 
-    # 복원한 폴더를 보게 하고 검색 색인을 다시 만든다 (실제 restore.py는 DATA_DIR로 같은 일을 한다)
+    # Point at the restored folder and rebuild the search index (the real restore.py does the same via DATA_DIR)
     monkeypatch.setattr(store, "DB_PATH", target / "app.db")
     monkeypatch.setattr(registry, "DATA", target)
     milvus = FakeMilvus()
     assert restore.rebuild_index(milvus, FakeEmbedder(), "c") == {DOC: 2}
     assert {r["chunk_id"] for r in milvus.rows} == {f"{DOC}:c0000", f"{DOC}:c0001"}
-    assert all(r["company_id"] == "vlo" for r in milvus.rows)  # 회사 경계도 다시 들어간다
+    assert all(r["company_id"] == "vlo" for r in milvus.rows)  # the company boundary goes back in too
 
 
 def test_restore_refuses_a_folder_in_use_and_unsafe_archives(tmp_path):
     data = make_data(tmp_path)
     archive = backup.backup(data, tmp_path / "out")
     with pytest.raises(SystemExit, match="not empty"):
-        restore.unpack(archive, data)  # 쓰고 있는 폴더에 섞어 풀지 않는다
+        restore.unpack(archive, data)  # never unpack mixed into the folder in use
     evil = tmp_path / "evil.tar.gz"
     with tarfile.open(evil, "w:gz") as tar:
         info = tarfile.TarInfo("../../outside.txt")

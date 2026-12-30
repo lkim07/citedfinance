@@ -1,6 +1,6 @@
-// 회사 비교 (Phase 10-5): 회사 고르기, 질문, 실시간 진행 타임라인, 검사를 마친 답.
-// 회사는 체크박스가 기준이다: 에이전트는 체크된 회사만 볼 수 있다 (도구의 회사 목록이 그것뿐이다).
-// 질문을 쓰면 이름과 티커로 회사를 찾아 자동으로 체크한다. 사용자가 끄면 다시 켜지 않는다.
+// Company comparison (Phase 10-5): pick companies, ask, live progress timeline, checked answer.
+// The checkboxes decide the companies: the agent sees only the checked ones (the tools' company list contains nothing else).
+// Typing a question finds companies by name and ticker and checks them automatically. Once the user unchecks one, it is not rechecked.
 import { useState } from "react";
 import type { AgentEvent, Company, CompareResponse, SavedAnswer, Source } from "./api";
 import { detectCompanies, sameQuestion, whenText } from "./api";
@@ -20,8 +20,8 @@ export type CompareState = {
   loading: boolean;
   error: string | null;
   events: AgentEvent[];
-  saved: SavedAnswer[]; // 비교 답변 기록 (서버, 최근 것부터)
-  savedAt: string | null; // 지금 보이는 답이 저장된 답이면 그 시각
+  saved: SavedAnswer[]; // comparison answer history (server, newest first)
+  savedAt: string | null; // the time it was saved, if the answer shown is a saved one
 };
 
 type Props = {
@@ -31,11 +31,11 @@ type Props = {
   onStop: () => void;
   onSelect: (sourceId: string) => void;
   onOpenSaved: (id: number) => void;
-  onDeleteSaved: (ids: number[]) => void; // 기록에서 지우기
-  onClearSaved: () => void; // 비교 기록 모두 지우기
+  onDeleteSaved: (ids: number[]) => void; // delete from history
+  onClearSaved: () => void; // delete all comparison history
 };
 
-/** 타임라인 한 줄: 도구 이름 대신 사람이 읽는 말로 */
+/** One timeline line: in words a person reads instead of tool names */
 function describe(tool: string, args: Record<string, unknown>, names: Record<string, string>): string {
   const name = (id: unknown) => names[String(id)] ?? String(id);
   switch (tool) {
@@ -56,7 +56,7 @@ function timeline(events: AgentEvent[], names: Record<string, string>, loading: 
     if (e.type === "tool_started") {
       lines.push({ key: `${lines.length}`, text: describe(e.tool, e.arguments, names), state: "running" });
     } else if (e.type === "tool_done") {
-      // 같은 단계에 도구 여러 개를 같이 부를 수 있다: 아직 끝나지 않은 같은 도구 줄 중 첫 번째
+      // Several tools can be called in the same step: the first unfinished line of the same tool
       const line = lines.find((l) => l.state === "running" && l.text === describe(e.tool, e.arguments, names));
       if (line) Object.assign(line, { state: e.error ? "error" : e.repeated ? "repeated" : "done", ms: e.ms });
     }
@@ -87,8 +87,8 @@ export function ComparePanel({ companies, state, onAsk, onStop, onSelect, onOpen
   const auto = detectCompanies(question, ready);
   const suggestion = EXAMPLES[0];
 
-  // 글이 바뀌면: 질문에서 사라진 회사는 '사용자가 끔' 기억도 지운다.
-  // 그래야 잘라 냈다가(Ctrl+X) 다시 붙이거나 다시 쓰면 그 회사가 다시 자동으로 체크된다
+  // When the text changes: forget 'unchecked by user' for companies that left the question.
+  // That way, cutting (Ctrl+X) and pasting back or retyping auto-checks the company again
   const changeQuestion = (text: string) => {
     setQuestion(text);
     const found = detectCompanies(text, ready);
@@ -113,7 +113,7 @@ export function ComparePanel({ companies, state, onAsk, onStop, onSelect, onOpen
   const submit = (force = false) => {
     if (!canAsk) return;
     setRepeat(null);
-    // 같은 질문, 같은 회사들: 저장된 답을 볼지 새로 물을지 고르게 한다
+    // Same question, same companies: let the user choose the saved answer or asking again
     const same = state.saved.find((s) => !s.stale && sameQuestion(s.question, question) && sameSet(s.company_ids, checked));
     if (same && !force) {
       setRepeat(same);
@@ -147,7 +147,7 @@ export function ComparePanel({ companies, state, onAsk, onStop, onSelect, onOpen
                   placeholder={suggestion}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
-                    // 빈 칸에서 Tab이나 →: 회색 예시 문장을 그대로 쓴다 (비어 있지 않으면 원래대로 동작)
+                    // Tab or → in an empty box: use the grey example sentence as is (otherwise the default behavior)
                     if (!question && (e.key === "Tab" || e.key === "ArrowRight")) {
                       e.preventDefault();
                       changeQuestion(suggestion);

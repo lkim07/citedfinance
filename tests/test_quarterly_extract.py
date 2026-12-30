@@ -1,6 +1,6 @@
-"""10-Q 숫자 추출 (Phase 10-6b): 열마다 (회계연도, 개월 수, 결산일). 청크는 실제 LlamaParse 출력 그대로.
+"""10-Q number extraction (Phase 10-6b): per column (fiscal year, months, period end). Chunks are real LlamaParse output as is.
 
-10-Q 손익계산서에는 같은 해가 두 번 나온다 (3개월, 9개월). 연도만 열쇠로 쓰면 하나가 조용히 사라진다.
+A 10-Q income statement shows the same year twice (3 months, 9 months). With the year alone as key, one silently disappears.
 """
 
 import json
@@ -111,7 +111,7 @@ CHUNKS = [chunk(10, 4, IS_1), chunk(11, 4, IS_2), chunk(12, 4, "See Condensed No
 
 @pytest.fixture
 def label_map(tmp_path):
-    """Valero 10-K에서 배운 매핑 그대로 (evals/label_truth_vlo.json): 10-Q는 LLM 없이 읽혀야 한다."""
+    """The mappings learned from Valero's 10-K as is (evals/label_truth_vlo.json): a 10-Q must read without the LLM."""
     path = tmp_path / "label_map.json"
     path.write_text((ROOT / "evals" / "label_truth_vlo.json").read_text(encoding="utf-8"), encoding="utf-8")
     return path
@@ -125,7 +125,7 @@ def test_columns_carry_duration_and_end_date():
     columns = extract.table_columns(IS_1)
     assert columns == [{"year": 2026, "months": 3, "end": "2026-09-30"}, {"year": 2025, "months": 3, "end": "2025-09-30"},
                        {"year": 2026, "months": 9, "end": "2026-09-30"}, {"year": 2025, "months": 9, "end": "2025-09-30"}]
-    assert extract.table_years(IS_1) == [2026, 2025, 2026, 2025]  # 예전 함수는 그대로
+    assert extract.table_years(IS_1) == [2026, 2025, 2026, 2025]  # the old function is unchanged
 
 
 def test_10q_extracts_quarter_and_year_to_date_separately(label_map):
@@ -135,26 +135,26 @@ def test_10q_extracts_quarter_and_year_to_date_separately(label_map):
     assert v[("net_revenue", 2026, 3)]["value"] == 46098 and v[("net_revenue", 2026, 9)]["value"] == 122955
     assert v[("net_revenue", 2025, 9)]["value"] == 92315
     assert v[("net_revenue", 2026, 9)]["period_end"] == "2026-09-30"
-    assert v[("interest_expense", 2026, 9)]["value"] == 429  # (429) -> 비용은 양수 (검산으로)
-    # 섹션 줄이 잘못 붙은 행도 읽는다: 'Cost of sales: Net income attributable to Valero ...'
+    assert v[("interest_expense", 2026, 9)]["value"] == 429  # (429) -> expenses are positive (by the check)
+    # Rows with a wrongly attached section line are read too: 'Cost of sales: Net income attributable to Valero ...'
     assert v[("net_income_attributable", 2026, 9)]["value"] == 11811
     assert v[("noncontrolling_interests", 2025, 9)]["value"] == -137
     assert v[("eps_diluted", 2026, 9)]["value"] == 40.29
     cf = by(facts, "cash_flow")
     assert set(cf) >= {("operating_cash_flow", 2026, 9), ("capital_expenditures", 2025, 9)}
-    assert {m for (_, _, m) in cf} == {9}  # 10-Q 현금흐름표는 누적뿐
+    assert {m for (_, _, m) in cf} == {9}  # a 10-Q cash flow statement is year-to-date only
     assert cf[("share_repurchases", 2026, 9)]["value"] == -6198
 
 
 def test_fiscal_year_shift_for_companies_whose_year_is_not_the_calendar():
-    """Lam의 2026년 9월 분기는 FY2027이다: 가장 최근 열을 문서의 회계연도로 맞춘다."""
+    """Lam's September 2026 quarter is FY2027: align the latest column with the document's fiscal year."""
     rows = extract.read_statement(CHUNKS, "income_statement", fiscal_year=2027)
     assert {r["period"] for r in rows} == {2027, 2026}
 
 
 def test_old_facts_table_is_migrated(tmp_path):
     db = tmp_path / "numbers.db"
-    with sqlite3.connect(db) as conn:  # Phase 10-1까지의 모양: months가 없고, 열쇠는 (doc, statement, item, period)
+    with sqlite3.connect(db) as conn:  # the shape up to Phase 10-1: no months, key is (doc, statement, item, period)
         conn.execute("CREATE TABLE facts (doc_id TEXT NOT NULL, statement TEXT NOT NULL, item TEXT NOT NULL,"
                      " label TEXT NOT NULL, period INTEGER NOT NULL, value REAL NOT NULL, unit TEXT NOT NULL,"
                      " page INTEGER NOT NULL, chunk_id TEXT NOT NULL, PRIMARY KEY (doc_id, statement, item, period))")
@@ -162,7 +162,7 @@ def test_old_facts_table_is_migrated(tmp_path):
                      " 2025, 122687, 'USD_millions', 77, 'vlo-10k-fy2025:c0239')")
     old = extract.stored_facts("vlo-10k-fy2025", db)
     assert old[0]["months"] == 12 and old[0]["value"] == 122687
-    # 이제 같은 해의 3개월과 9개월을 둘 다 넣을 수 있다
+    # Now both the 3-month and 9-month values of the same year can be stored
     extract.save([{**old[0], "doc_id": DOC, "months": 3, "value": 46098},
                   {**old[0], "doc_id": DOC, "months": 9, "value": 122955}], db)
     assert len(extract.stored_facts(DOC, db)) == 2

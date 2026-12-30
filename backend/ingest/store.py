@@ -17,15 +17,15 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from paths import APP_DB as DB_PATH, SOURCES  # noqa: E402 - 경로는 한 곳에서 (Phase 11-2)
+from paths import APP_DB as DB_PATH, SOURCES  # noqa: E402 - paths live in one place (Phase 11-2)
 
-# 처리 단계. ready만 질문과 대시보드에 쓰인다. failed는 error 칸에 이유가 남는다.
-# deleting: 사용자가 지우기(또는 처리 취소)를 눌렀다. 워커가 단계 사이에서 보고 멈춘 뒤 지운다 (decision 040)
+# Processing steps. Only ready is used for questions and the dashboard. failed leaves the reason in error.
+# deleting: the user pressed delete (or cancel). The worker checks between steps, stops, then deletes (decision 040)
 STATUSES = ("uploaded", "parsing", "chunking", "indexing", "extracting", "ready", "failed", "deleting")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS companies (
-    company_id TEXT PRIMARY KEY,            -- 'amat', 'lrcx': 폴더 = 회사
+    company_id TEXT PRIMARY KEY,            -- 'amat', 'lrcx': folder = company
     name       TEXT NOT NULL,
     ticker     TEXT,
     created_at TEXT NOT NULL
@@ -42,57 +42,57 @@ CREATE TABLE IF NOT EXISTS documents (
     source_url         TEXT NOT NULL DEFAULT '',
     filing_url         TEXT NOT NULL DEFAULT '',
     status             TEXT NOT NULL,
-    error              TEXT,                -- failed: 왜 실패했나
-    warning            TEXT,                -- ready지만 확인이 필요한 것 (숫자 검산 실패, 폴더와 표지의 회사가 다름)
-    title              TEXT,                -- 사용자가 붙인 표시 이름 (없으면 'FY2025 10-K'). 인용 라벨은 바꾸지 않는다
+    error              TEXT,                -- failed: why it failed
+    warning            TEXT,                -- ready but needs a look (failed arithmetic check, folder and cover company differ)
+    title              TEXT,                -- display name set by the user (default 'FY2025 10-K'). Citation labels do not change
     created_at         TEXT NOT NULL,
     updated_at         TEXT NOT NULL,
-    UNIQUE (company_id, sha256)             -- 같은 폴더에 같은 파일 두 번 = 하나
+    UNIQUE (company_id, sha256)             -- the same file twice in one folder = one
 );
-CREATE TABLE IF NOT EXISTS sample_copies (  -- 누가 어느 샘플 문서를 받았나 (decision 060). 지운 샘플이 다시 생기지 않게
+CREATE TABLE IF NOT EXISTS sample_copies (  -- who received which sample document (decision 060), so deleted samples do not come back
     user_id       INTEGER NOT NULL,
     sample_doc_id TEXT NOT NULL,
-    doc_id        TEXT NOT NULL,            -- 받은 복사본 (지금은 지워졌을 수도 있다)
+    doc_id        TEXT NOT NULL,            -- the copy received (it may be deleted by now)
     copied_at     TEXT NOT NULL,
     PRIMARY KEY (user_id, sample_doc_id)
 );
-CREATE TABLE IF NOT EXISTS answers (        -- 답변 기록 (Phase 10-7): 새로고침해도 남는다
+CREATE TABLE IF NOT EXISTS answers (        -- answer history (Phase 10-7): survives a refresh
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind        TEXT NOT NULL,              -- 'ask' (폴더 하나) | 'compare' (여러 회사)
-    company_ids TEXT NOT NULL,              -- JSON 목록. ask는 하나
+    kind        TEXT NOT NULL,              -- 'ask' (one folder) | 'compare' (several companies)
+    company_ids TEXT NOT NULL,              -- JSON list. One for ask
     question    TEXT NOT NULL,
     status      TEXT NOT NULL,              -- answered | partial | no_evidence
-    response    TEXT NOT NULL,              -- 화면에 보낸 답 그대로 (JSON): 하이라이트 좌표까지
-    docs_key    TEXT NOT NULL,              -- 그때 그 회사들의 문서 상태. 지금과 다르면 '문서가 바뀐 뒤의 옛 답'
+    response    TEXT NOT NULL,              -- the answer exactly as sent to the screen (JSON), highlight coordinates included
+    docs_key    TEXT NOT NULL,              -- the state of those companies' documents at the time. If it differs now: 'an old answer from before the documents changed'
     created_at  TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS feedback (       -- 사용자 리포트: 표지 정보, 답변, 숫자가 틀렸을 때
+CREATE TABLE IF NOT EXISTS feedback (       -- user reports: when cover info, an answer or a number is wrong
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     doc_id     TEXT,
     kind       TEXT NOT NULL,               -- 'metadata' | 'answer' | 'number' | 'other'
     message    TEXT NOT NULL,
-    context    TEXT NOT NULL DEFAULT '{}',  -- JSON: 질문, 문장, 기존 값 -> 고친 값
+    context    TEXT NOT NULL DEFAULT '{}',  -- JSON: question, sentence, old value -> corrected value
     created_at TEXT NOT NULL
 );
 """
 
-# 이미 만들어진 app.db에는 CREATE TABLE IF NOT EXISTS가 새 칸을 더하지 않는다.
-# 그래서 칸을 추가할 때는 여기에 적는다 (아주 작은 마이그레이션).
+# CREATE TABLE IF NOT EXISTS does not add new columns to an existing app.db.
+# So new columns are listed here (a very small migration).
 MIGRATIONS = [("documents", "warning", "TEXT"), ("documents", "title", "TEXT"),
-              ("companies", "deleting", "INTEGER NOT NULL DEFAULT 0"),  # 문서를 다 지우면 폴더도 지운다
-              ("documents", "replaces", "TEXT"),  # 옮기기: 이 문서가 ready가 되면 지울 옛 문서 (decision 040)
-              # 소유권 (Phase 11-3, docs/design/auth.md). owner_id NULL = 공유 샘플 (모두 읽기, 관리자만 쓰기)
+              ("companies", "deleting", "INTEGER NOT NULL DEFAULT 0"),  # delete the folder once all its documents are gone
+              ("documents", "replaces", "TEXT"),  # move: the old document to delete when this one becomes ready (decision 040)
+              # Ownership (Phase 11-3, docs/design/auth.md). owner_id NULL = shared sample (everyone reads, admins write)
               ("companies", "owner_id", "INTEGER"), ("answers", "user_id", "INTEGER"),
               ("feedback", "user_id", "INTEGER"),
-              # 사용자마다 받은 샘플 복사본 (decision 060): 원본 폴더 / 원본 문서 id
+              # Sample copies per user (decision 060): original folder / original document id
               ("companies", "sample_of", "TEXT"), ("documents", "sample_of", "TEXT"),
-              # 단계 안의 진행률 (decision 063): 인덱싱 중 '청크 120/505'. 단계가 바뀌면 지운다
+              # Progress within a step (decision 063): 'chunk 120/505' while indexing. Cleared when the step changes
               ("documents", "progress_done", "INTEGER"), ("documents", "progress_total", "INTEGER")]
 
-UNFINISHED = ("uploaded", "parsing", "chunking", "indexing", "extracting", "deleting")  # 재시작하면 마저 한다
+UNFINISHED = ("uploaded", "parsing", "chunking", "indexing", "extracting", "deleting")  # finished after a restart
 FEEDBACK_KINDS = ("metadata", "answer", "number", "other")
 
-# 예전 sources.json과 같은 모양의 dict를 돌려준다. 그래서 registry.py를 쓰던 코드는 그대로 동작한다.
+# Returns dicts in the same shape as the old sources.json, so code that used registry.py works unchanged.
 DOC_COLUMNS = """d.doc_id, d.company_id, c.name AS company, c.ticker, d.doc_type, d.fiscal_year, d.period_end,
     d.file, d.sha256, d.exhibit_start_page, d.source_url, d.filing_url, d.status, d.error, d.warning, d.title, d.replaces,
     d.sample_of, d.progress_done, d.progress_total, d.updated_at"""
@@ -103,12 +103,12 @@ def now() -> str:
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
-    """연결을 열고 표가 없으면 만든다. 연결은 스레드마다 따로 연다 (sqlite3 연결은 스레드 간에 공유하지 않는다)."""
+    """Open a connection and create tables if missing. Each thread opens its own connection (sqlite3 connections are not shared across threads)."""
     path = Path(path or DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=10)  # 다른 연결이 쓰는 중이면 10초까지 기다린다
+    conn = sqlite3.connect(path, timeout=10)  # wait up to 10 seconds if another connection is writing
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")  # SQLite는 기본값이 OFF다
+    conn.execute("PRAGMA foreign_keys = ON")  # SQLite defaults to OFF
     conn.executescript(SCHEMA)
     migrate(conn)
     return conn
@@ -124,15 +124,15 @@ def migrate(conn: sqlite3.Connection) -> None:
 
 def add_company(conn: sqlite3.Connection, company_id: str, name: str, ticker: str | None = None,
                 owner_id: int | None = None) -> None:
-    """owner_id: 만든 사용자. None이면 공유 샘플 (시드로 들어오는 기본 제공 회사)."""
-    with conn:  # with conn = 트랜잭션: 블록이 끝나면 commit, 예외가 나면 rollback
-        # 칸 이름을 적는다: 마이그레이션으로 칸이 늘어도 깨지지 않게 (VALUES만 쓰면 칸 수가 맞아야 한다)
+    """owner_id: the user who created it. None means a shared sample (built-in companies loaded from the seed)."""
+    with conn:  # with conn = a transaction: commit when the block ends, rollback on an exception
+        # Name the columns, so it does not break when migrations add columns (VALUES alone needs the column count to match)
         conn.execute("INSERT OR IGNORE INTO companies (company_id, name, ticker, owner_id, created_at)"
                      " VALUES (?, ?, ?, ?, ?)", (company_id, name, ticker, owner_id, now()))
 
 
 def set_owner(conn: sqlite3.Connection, company_id: str, owner_id: int | None) -> None:
-    """None = 공유 샘플로 (관리자의 '샘플로 공유'). 다시 주인을 주면 비공개로 돌아간다."""
+    """None = make it a shared sample (the admin's 'share as sample'). Giving it an owner again makes it private."""
     with conn:
         cur = conn.execute("UPDATE companies SET owner_id = ? WHERE company_id = ?", (owner_id, company_id))
     if cur.rowcount == 0:
@@ -140,10 +140,10 @@ def set_owner(conn: sqlite3.Connection, company_id: str, owner_id: int | None) -
 
 
 def add_document(conn: sqlite3.Connection, doc: dict, status: str = "uploaded") -> tuple[dict, bool]:
-    """문서 한 행을 넣는다. (문서, 새로 만들었나)를 돌려준다.
+    """Insert one document row. Returns (document, whether it was newly created).
 
-    같은 회사에 같은 sha256이 이미 있으면 새로 만들지 않고 기존 문서를 돌려준다 (멱등성).
-    파싱 비용이 두 번 나가지 않는다. 다른 회사 폴더라면 새 문서다.
+    If the same company already has the same sha256, return the existing document instead of creating one (idempotent).
+    Parsing is never paid twice. In a different company folder it is a new document.
     """
     check_status(status)
     t = now()
@@ -162,7 +162,7 @@ def add_document(conn: sqlite3.Connection, doc: dict, status: str = "uploaded") 
                                  (doc["company_id"], doc["sha256"])).fetchone()
         if same_file:
             return get_document(conn, same_file["doc_id"]), False
-        raise  # 같은 파일이 아니라 doc_id가 겹친 것: 조용히 넘기면 안 된다
+        raise  # not the same file but a doc_id collision: must not pass silently
     return get_document(conn, doc["doc_id"]), True
 
 
@@ -173,7 +173,7 @@ def check_status(status: str) -> None:
 
 def set_status(conn: sqlite3.Connection, doc_id: str, status: str, error: str | None = None,
                warning: str | None = None) -> None:
-    """상태를 바꾼다. error와 warning은 매번 새로 쓴다: 다시 처리하면 지난번 메시지는 지워진다."""
+    """Change the status. error and warning are rewritten every time: reprocessing clears the last messages."""
     check_status(status)
     with conn:
         cur = conn.execute("UPDATE documents SET status = ?, error = ?, warning = ?, updated_at = ? WHERE doc_id = ?",
@@ -183,7 +183,7 @@ def set_status(conn: sqlite3.Connection, doc_id: str, status: str, error: str | 
 
 
 def update_metadata(conn: sqlite3.Connection, doc_id: str, **fields) -> None:
-    """사용자가 표지에서 읽은 값을 고친다. 다시 처리해야 청크의 라벨('FY2025 10-K')에 반영된다."""
+    """The user corrects values read from the cover. They reach the chunk labels ('FY2025 10-K') only after reprocessing."""
     allowed = {"doc_type", "fiscal_year", "period_end", "exhibit_start_page"}
     if not fields or set(fields) - allowed:
         raise ValueError(f"can only change: {', '.join(sorted(allowed))}")
@@ -196,16 +196,16 @@ def update_metadata(conn: sqlite3.Connection, doc_id: str, **fields) -> None:
 
 
 def rename_document(conn: sqlite3.Connection, doc_id: str, title: str | None) -> None:
-    """표시 이름만 바꾼다. 처리 결과(청크, 숫자)와 인용 라벨에는 영향이 없어서 다시 처리하지 않는다."""
+    """Change the display name only. It does not affect processing results (chunks, numbers) or citation labels, so no reprocessing."""
     with conn:
-        # updated_at은 그대로 둔다: 화면은 처리 시각으로 요약을 캐시한다. 이름만 바뀌면 숫자는 같다
+        # updated_at stays: the screen caches the summary by processing time. A new name does not change the numbers
         cur = conn.execute("UPDATE documents SET title = ? WHERE doc_id = ?", (title or None, doc_id))
     if cur.rowcount == 0:
         raise KeyError(doc_id)
 
 
 def rename_company(conn: sqlite3.Connection, company_id: str, name: str, ticker: str | None) -> None:
-    """이름과 티커만 바꾼다. company_id는 청크와 필터에 들어 있는 열쇠라 바꾸지 않는다 (decision 039)."""
+    """Change only the name and ticker. company_id is a key inside chunks and filters, so it never changes (decision 039)."""
     with conn:
         cur = conn.execute("UPDATE companies SET name = ?, ticker = ? WHERE company_id = ?", (name, ticker, company_id))
     if cur.rowcount == 0:
@@ -213,13 +213,13 @@ def rename_company(conn: sqlite3.Connection, company_id: str, name: str, ticker:
 
 
 def file_in_use(conn: sqlite3.Connection, file: str, except_doc: str) -> bool:
-    """다른 문서가 같은 PDF를 쓰나. 샘플 복사본은 원본의 PDF를 같이 쓴다: 하나를 지워도 파일은 남아야 한다."""
+    """Does another document use the same PDF. Sample copies share the original's PDF: deleting one must leave the file."""
     return conn.execute("SELECT 1 FROM documents WHERE file = ? AND doc_id != ? LIMIT 1",
                         (file, except_doc)).fetchone() is not None
 
 
 def set_warning(conn: sqlite3.Connection, doc_id: str, warning: str | None) -> None:
-    """상태는 그대로 두고 경고만 바꾼다 (폴더 이름을 고쳐서 회사 불일치가 풀렸을 때)."""
+    """Change only the warning and keep the status (when renaming the folder resolved a company mismatch)."""
     with conn:
         conn.execute("UPDATE documents SET warning = ?, updated_at = ? WHERE doc_id = ?", (warning, now(), doc_id))
 
@@ -231,21 +231,21 @@ def delete_document(conn: sqlite3.Connection, doc_id: str) -> None:
 
 def advance(conn: sqlite3.Connection, doc_id: str, status: str, error: str | None = None,
             warning: str | None = None) -> bool:
-    """워커용 set_status: 지우기가 요청된 문서는 덮어쓰지 않는다. False면 지우기가 요청된 것.
+    """set_status for the worker: never overwrite a document whose deletion was requested. False means deletion was requested.
 
-    '확인하고 쓰기'를 두 번에 나누면 그 사이에 사용자가 지우기를 눌러도 다음 단계 이름으로 덮어써서
-    취소가 사라진다. 조건을 UPDATE 안에 넣으면 한 번에 끝난다 (원자적).
+    With 'check, then write' split in two, a user pressing delete in between gets overwritten by the next step name
+    and the cancel is lost. Putting the condition inside the UPDATE does it in one go (atomically).
     """
     check_status(status)
     with conn:
         cur = conn.execute("UPDATE documents SET status = ?, error = ?, warning = ?, updated_at = ?,"
-                           " progress_done = NULL, progress_total = NULL"  # 새 단계: 지난 단계의 진행률은 맞지 않는다
+                           " progress_done = NULL, progress_total = NULL"  # new step: the last step's progress no longer applies
                            " WHERE doc_id = ? AND status != 'deleting'", (status, error, warning, now(), doc_id))
     return cur.rowcount == 1
 
 
 def set_progress(conn: sqlite3.Connection, doc_id: str, done: int, total: int) -> None:
-    """지금 단계 안에서 얼마나 했나 (인덱싱: 임베딩한 청크 수). 화면이 폴링으로 읽는다."""
+    """How far along the current step is (indexing: chunks embedded). The screen reads it by polling."""
     with conn:
         conn.execute("UPDATE documents SET progress_done = ?, progress_total = ? WHERE doc_id = ?"
                      " AND status != 'deleting'", (done, total, doc_id))
@@ -257,7 +257,7 @@ def set_replaces(conn: sqlite3.Connection, doc_id: str, old_doc_id: str | None) 
 
 
 def moving_to(conn: sqlite3.Connection, old_doc_id: str) -> str | None:
-    """이 문서를 대신할 새 문서(옮기는 중)가 있으면 그 id."""
+    """The id of the new document replacing this one (while moving), if any."""
     row = conn.execute("SELECT doc_id FROM documents WHERE replaces = ?", (old_doc_id,)).fetchone()
     return row["doc_id"] if row else None
 
@@ -273,19 +273,19 @@ def mark_company_deleting(conn: sqlite3.Connection, company_id: str) -> None:
 
 
 def delete_company(conn: sqlite3.Connection, company_id: str) -> None:
-    """빈 폴더만 지운다. 문서가 남아 있으면 foreign key가 막는다. 그 회사가 들어간 답변 기록도 지운다."""
+    """Delete only empty folders. If documents remain, the foreign key blocks it. Answer records involving that company are deleted too."""
     with conn:
         conn.execute("DELETE FROM companies WHERE company_id = ?", (company_id,))
         conn.execute("DELETE FROM answers WHERE id IN (SELECT a.id FROM answers a, json_each(a.company_ids) j"
                      " WHERE j.value = ?)", (company_id,))
 
 
-# --- 답변 기록 (Phase 10-7, decision 049) ----------------------------------------------------
+# --- Answer history (Phase 10-7, decision 049) ----------------------------------------------------
 
 def docs_key(conn: sqlite3.Connection, company_ids: list[str]) -> str:
-    """그 회사들의 처리 끝난 문서와 처리 시각. 문서를 올리거나, 지우거나, 다시 처리하면 바뀐다.
+    """Those companies' finished documents and their processing times. Changes when documents are uploaded, deleted or reprocessed.
 
-    이름 바꾸기는 updated_at을 바꾸지 않는다 (rename_document): 이름만 바뀌면 답도 그대로다.
+    Renaming does not change updated_at (rename_document): a new name leaves the answer as it was.
     """
     marks = ", ".join("?" * len(company_ids))
     rows = conn.execute(f"SELECT doc_id, updated_at FROM documents WHERE status = 'ready' AND company_id IN ({marks})"
@@ -316,9 +316,9 @@ def _answer_row(conn: sqlite3.Connection, row: sqlite3.Row, with_response: bool)
 
 def list_answers(conn: sqlite3.Connection, kind: str, company_id: str | None = None, limit: int = 20,
                  user_id: int | None = None) -> list[dict]:
-    """최근 것부터. ask는 그 폴더의 답만. compare는 전부 (어느 회사들을 비교했는지는 company_ids에).
+    """Newest first. ask: only that folder's answers. compare: all of them (which companies were compared is in company_ids).
 
-    user_id를 주면 그 사람의 답만 (API는 항상 준다: 남의 질문 기록은 보이지 않는다)."""
+    With user_id, only that person's answers (the API always passes it: other people's question history is never visible)."""
     sql = "SELECT * FROM answers WHERE kind = ?"
     args: list = [kind]
     if user_id is not None:
@@ -333,7 +333,7 @@ def list_answers(conn: sqlite3.Connection, kind: str, company_id: str | None = N
 
 def get_answer(conn: sqlite3.Connection, answer_id: int, user_id: int | None = None) -> dict | None:
     sql, args = "SELECT * FROM answers WHERE id = ?", [answer_id]
-    if user_id is not None:  # 남의 답 id를 넣어도 없는 것과 같다 (404)
+    if user_id is not None:  # another user's answer id is the same as a missing one (404)
         sql += " AND user_id = ?"
         args.append(user_id)
     row = conn.execute(sql, args).fetchone()
@@ -342,9 +342,9 @@ def get_answer(conn: sqlite3.Connection, answer_id: int, user_id: int | None = N
 
 def delete_answers(conn: sqlite3.Connection, user_id: int, answer_id: int | None = None, kind: str | None = None,
                    company_id: str | None = None) -> int:
-    """사용자가 자기 답변 기록을 지운다: 하나(answer_id) 또는 한꺼번에 (kind, 그 폴더). 지운 개수를 돌려준다.
+    """A user deletes their own answer history: one (answer_id) or all at once (kind, that folder). Returns the number deleted.
 
-    user_id는 항상 조건에 들어간다: 남의 기록은 id를 알아도 지워지지 않는다."""
+    user_id is always in the condition: knowing the id is not enough to delete someone else's history."""
     sql, args = "DELETE FROM answers WHERE user_id = ?", [user_id]
     if answer_id is not None:
         sql += " AND id = ?"
@@ -360,7 +360,7 @@ def delete_answers(conn: sqlite3.Connection, user_id: int, answer_id: int | None
 
 
 def unfinished(conn: sqlite3.Connection) -> list[str]:
-    """처리가 끝나지 않은 문서. 서버가 꺼질 때 하던 일이다 (고아 작업): 켜질 때 다시 대기열에 넣는다."""
+    """Documents whose processing did not finish. Work in progress when the server stopped (orphaned jobs): queued again at start."""
     marks = ", ".join("?" * len(UNFINISHED))
     return [r["doc_id"] for r in conn.execute(
         f"SELECT doc_id FROM documents WHERE status IN ({marks}) ORDER BY created_at", UNFINISHED)]
@@ -389,7 +389,7 @@ def get_document(conn: sqlite3.Connection, doc_id: str) -> dict | None:
 
 def list_documents(conn: sqlite3.Connection, company_id: str | None = None,
                    status: str | None = "ready") -> list[dict]:
-    """기본은 ready 문서만. status=None이면 처리 중인 것까지 전부."""
+    """Ready documents by default. status=None means everything, including documents still processing."""
     sql = f"SELECT {DOC_COLUMNS} FROM documents d JOIN companies c USING (company_id) WHERE 1 = 1"
     args: list = []
     if company_id:
@@ -406,7 +406,7 @@ def list_companies(conn: sqlite3.Connection) -> list[dict]:
 
 
 def seed(conn: sqlite3.Connection, sources: list[dict]) -> int:
-    """sources.json의 문서들을 넣는다. 이미 처리를 마친 문서라서 상태는 ready. 몇 번 돌려도 같은 결과다."""
+    """Insert the documents in sources.json. They are already processed, so the status is ready. Any number of runs gives the same result."""
     added = 0
     for s in sources:
         company_id = s.get("company_id") or s["ticker"].lower()
@@ -417,7 +417,7 @@ def seed(conn: sqlite3.Connection, sources: list[dict]) -> int:
 
 
 def load_seed(path: Path = SOURCES) -> list[dict]:
-    """커밋된 초기 문서 목록. 없으면 빈 목록: 새 서버는 빈 상태로 켜지고, 데이터는 복원이나 업로드로 채운다 (11-4)."""
+    """The committed seed document list. Empty if missing: a new server starts empty, and data comes from a restore or uploads (11-4)."""
     if not path.exists():
         return []
     return json.loads(path.read_text(encoding="utf-8-sig"))

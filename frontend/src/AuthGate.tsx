@@ -5,19 +5,19 @@ import { getMe, logout, setUnauthorizedHandler, type User } from "./api";
 import Login from "./Login";
 
 /**
- * 로그인했으면 앱을, 아니면 로그인 화면을 (Phase 11-3).
- * 처음 열 때 GET /me로 세션 쿠키가 아직 유효한지 묻는다. 쿠키는 HttpOnly라서 화면(JavaScript)은 쿠키를
- * 직접 볼 수 없다: 서버에 물어보는 것이 유일한 방법이다.
- * 어떤 요청이든 401이 오면(세션 만료, 다른 곳에서 비밀번호 재설정) 로그인 화면으로 돌아간다.
+ * The app if signed in, otherwise the sign-in screen (Phase 11-3).
+ * On first open, GET /me asks whether the session cookie is still valid. The cookie is HttpOnly, so the screen (JavaScript)
+ * cannot see it directly: asking the server is the only way.
+ * Any request returning 401 (session expired, password reset elsewhere) goes back to the sign-in screen.
  */
 export default function AuthGate() {
-  const [user, setUser] = useState<User | null | undefined>(undefined); // undefined = 아직 확인 중
+  const [user, setUser] = useState<User | null | undefined>(undefined); // undefined = still checking
   const [offline, setOffline] = useState(false);
 
   const check = useCallback(() => {
     getMe()
       .then((u) => { setUser(u); setOffline(false); })
-      .catch(() => setOffline(true)); // 서버에 닿지 않음: 로그인 화면이 아니라 '연결 안 됨'을 보여 준다
+      .catch(() => setOffline(true)); // the server cannot be reached: show 'not connected', not the sign-in screen
   }, []);
 
   useEffect(() => {
@@ -44,6 +44,6 @@ export default function AuthGate() {
   }
   if (user === undefined) return <div className="login-page"><p className="hint">Loading…</p></div>;
   if (user === null) return <Login onSignedIn={setUser} />;
-  // key: 다른 사람으로 다시 로그인하면 앱 상태를 처음부터 (앞 사람의 답이 남지 않게)
+  // key: signing in again as someone else resets app state (so the previous person's answers do not remain)
   return <App key={user.id} user={user} onSignOut={signOut} onUserChange={setUser} />;
 }

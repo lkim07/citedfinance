@@ -1,4 +1,4 @@
-"""한 문서의 청크를 쪽 번호로 골라 그대로 보여 준다 (추출 규칙을 만들 때 실제 표 모양을 보려고).
+"""Show one document's chunks as is, picked by page number (to see real table shapes when writing extraction rules).
 
     uv run --project backend python backend/ingest/show_chunks.py --doc vlo-10q-2026-09-30 --page 4 --page 8
 """

@@ -1,7 +1,7 @@
-"""Apple 10-K (베타 사용자 업로드, 2026-12): 매출과 원가가 Products/Services로 나뉘고 합계가 'Total …'인 표.
+"""Apple 10-K (beta user upload, 2026-12): a table with revenue and cost split into Products/Services and the total as 'Total …'.
 
-처음 올렸을 때 검산 13개가 실패했다 (net_revenue, cost_of_products_sold, pretax_income이 비었다).
-LLM 매핑도 막혔다: 'Income before provision for income taxes'가 pretax_income의 단어 조건에 걸렸다.
+On first upload 13 checks failed (net_revenue, cost_of_products_sold and pretax_income were empty).
+LLM mapping was blocked too: 'Income before provision for income taxes' tripped pretax_income's word condition.
 """
 
 import extract as x
@@ -52,7 +52,7 @@ def test_totals_are_revenue_and_cost():
     assert got[("pretax_income", 2024)] == 123485
     assert got[("shares_diluted", 2025)] == 15004697
     assert not conflicts
-    # Products/Services 두 줄은 키 없이 남는다 (합계만 쓴다)
+    # The two Products/Services lines remain without keys (only the totals are used)
     assert set(unknown) == {"Net sales: Products", "Net sales: Services",
                             "Cost of sales: Products", "Cost of sales: Services"}
 

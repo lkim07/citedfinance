@@ -18,7 +18,7 @@ OWNER = "The owner has been notified."
 
 
 def describe(e: Exception) -> tuple[int, str] | None:
-    """(HTTP 상태, 사용자에게 보여 줄 문장). OpenAI 오류가 아니면 None (원래대로 처리한다)."""
+    """(HTTP status, sentence to show the user). None if it is not an OpenAI error (handled as usual)."""
     try:
         import openai
     except ImportError:
@@ -29,7 +29,7 @@ def describe(e: Exception) -> tuple[int, str] | None:
         if getattr(e, "code", None) == "insufficient_quota":
             return 503, f"The answer service has used up its budget for now. {OWNER}"
         return 503, "The answer service is busy. Try again in a minute."
-    if isinstance(e, openai.APITimeoutError):  # APIConnectionError의 한 종류라서 먼저 본다
+    if isinstance(e, openai.APITimeoutError):  # a kind of APIConnectionError, so check it first
         return 504, "The answer service took too long. Try again."
     if isinstance(e, openai.APIConnectionError):
         return 503, "The server cannot reach the answer service right now. Try again in a minute."
@@ -41,7 +41,7 @@ def describe(e: Exception) -> tuple[int, str] | None:
 
 
 def owner_note(e: Exception) -> str:
-    """로그에 남길 한 줄: 무엇을 고쳐야 하는지."""
+    """One line for the log: what needs fixing."""
     name = type(e).__name__
     hints = {"AuthenticationError": "check OPENAI_API_KEY (expired or revoked?)",
              "PermissionDeniedError": "the key has no access to OPENAI_MODEL",
@@ -50,7 +50,7 @@ def owner_note(e: Exception) -> str:
 
 
 def user_message(e: Exception) -> str:
-    """비교 화면(SSE)처럼 HTTP 상태를 못 바꾸는 곳: 문장만."""
+    """For places that cannot change the HTTP status, like the comparison screen (SSE): the sentence only."""
     described = describe(e)
     if described:
         print(owner_note(e))
@@ -59,7 +59,7 @@ def user_message(e: Exception) -> str:
 
 
 def install(app) -> None:
-    """FastAPI 앱에 OpenAI 오류 처리기를 붙인다 (openai가 없으면 붙일 것도 없다)."""
+    """Attach OpenAI error handlers to the FastAPI app (nothing to attach without openai)."""
     try:
         import openai
     except ImportError:
@@ -76,11 +76,11 @@ def install(app) -> None:
 
 
 def check_openai(llm, model: str) -> str:
-    """서버가 켜질 때: 키와 모델이 쓸 수 있는지 (모델 정보 조회: 토큰을 쓰지 않는다). 'ok' 또는 'error'."""
+    """At server start: whether the key and model work (a model info lookup: no tokens used). 'ok' or 'error'."""
     try:
         llm.models.retrieve(model)
         return "ok"
-    except Exception as e:  # noqa: BLE001 - 켜지는 것은 막지 않는다: 대시보드와 PDF는 LLM 없이도 된다
+    except Exception as e:  # noqa: BLE001 - do not block startup: the dashboard and PDFs work without the LLM
         print("!" * 72)
         print(owner_note(e) if describe(e) else f"[upstream] openai check failed: {type(e).__name__}: {e}")
         print("Questions will fail until this is fixed. Dashboards and PDFs still work.")

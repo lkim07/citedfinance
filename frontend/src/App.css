@@ -3,7 +3,7 @@
 .top h1 { font-size: 1.1rem; margin: 0; }
 .top nav button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: #656d76; }
 .top nav button.active { background: #ddf4ff; color: #0969da; }
-main { flex: 1; display: grid; min-height: 0; } /* 열 폭은 App.tsx가 정한다 (끌 수 있는 경계선) */
+main { flex: 1; display: grid; min-height: 0; } /* column widths are set by App.tsx (draggable divider) */
 .left { min-width: 0; min-height: 0; display: flex; }
 .left .panel { flex: 1; min-width: 0; display: flex; }
 .left .panel[hidden] { display: none; }
@@ -47,13 +47,13 @@ button { font: inherit; cursor: pointer; }
 .pdf-viewer header { display: flex; gap: 16px; align-items: center; padding: 8px 12px; border-bottom: 1px solid #e5e7eb; background: white; }
 .pdf-viewer header button { margin: 0 6px; border: 1px solid #d0d7de; background: white; border-radius: 4px; }
 .computed { margin: 8px 12px 0; padding: 8px; background: white; border: 1px solid #d8b9ff; border-radius: 6px; font-size: 0.78rem; white-space: pre-wrap; }
-/* scrollbar-gutter: 스크롤바 자리를 늘 비워 둔다. 스크롤바가 생겼다 없어지며 폭이 흔들리는 걸 막는다 */
+/* scrollbar-gutter: always reserve room for the scrollbar, so the width does not jump as the scrollbar comes and goes */
 .pdf-scroll { flex: 1; overflow: auto; padding: 12px; scrollbar-gutter: stable; }
 .page-wrap { position: relative; width: fit-content; margin: 0 auto; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15); }
-/* 새 페이지는 보이지 않게 그리다가, 다 그려지면 보이는 페이지와 바꿔 끼운다 */
+/* The new page is drawn invisibly, then swapped with the visible page once fully drawn */
 .page-pending { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
 
-/* 하이라이트: 블록은 연하게, 숫자가 있는 행은 진하게 */
+/* Highlights: blocks light, rows with numbers strong */
 .hl { position: absolute; pointer-events: none; border-radius: 2px; }
 .hl-block { background: rgba(255, 213, 79, 0.18); }
 .hl-exact { background: rgba(255, 152, 0, 0.35); outline: 1px solid rgba(230, 120, 0, 0.8); }
@@ -88,8 +88,8 @@ button { font: inherit; cursor: pointer; }
 .bar-detail { margin-top: 8px; padding: 10px 12px; border: 1px solid #e5e7eb; border-radius: 8px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .bar-detail button { padding: 4px 10px; border: 1px solid #1f6feb; color: #1f6feb; background: white; border-radius: 6px; }
 
-/* ---------- Phase 9: 회사 폴더 사이드바 ---------- */
-.body { display: grid; flex: 1; min-height: 0; } /* 열 폭은 App.tsx가 정한다 (끌 수 있는 사이드바) */
+/* ---------- Phase 9: company folder sidebar ---------- */
+.body { display: grid; flex: 1; min-height: 0; } /* column widths are set by App.tsx (draggable sidebar) */
 .body > main { min-width: 0; }
 .folders { padding: 8px; overflow-y: auto; overflow-x: hidden; font-size: 13px; min-width: 0; }
 .folders.collapsed { padding: 6px 2px; border-right: 1px solid #e3e1db; }
@@ -114,10 +114,10 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .badge { margin-left: 6px; font-size: 11px; padding: 1px 6px; border-radius: 10px; }
 .badge.working { background: #fdf3dd; color: #8a5a00; }
 .badge.failed { background: #fbebeb; color: #b42318; }
-.badge.sample { background: #ddf4ff; color: #0969da; } /* 공유 샘플 (Phase 11-3) */
+.badge.sample { background: #ddf4ff; color: #0969da; } /* shared sample (Phase 11-3) */
 .doc { padding: 6px; border: 1px solid #e3e1db; border-radius: 6px; margin-bottom: 6px; }
 .doc-head strong { overflow-wrap: anywhere; }
-/* 문서 이름 = PDF 열기 버튼 (피드백 3.2). 글자처럼 보이되 누를 수 있다는 걸 알 수 있게 */
+/* Document name = open-PDF button (feedback 3.2). Looks like text but shows it can be clicked */
 .doc-open { all: unset; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; color: #0969da; }
 .doc-open:hover { text-decoration: underline; }
 .doc-open:focus-visible { outline: 2px solid #0969da; outline-offset: 2px; border-radius: 2px; }
@@ -135,7 +135,7 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .upload.disabled { opacity: 0.5; pointer-events: none; }
 .report textarea { width: 100%; }
 
-/* ---------- 편의 기능: 알림, 끌어다 놓기, 최근 질문 ---------- */
+/* ---------- Conveniences: notices, drag and drop, recent questions ---------- */
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 20; }
 .toast { border: 0; border-radius: 8px; padding: 10px 14px; text-align: left; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.15); font-size: 13px; }
 .toast.ready { background: #e5f4e4; color: #1e5e1b; }
@@ -147,14 +147,14 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .examples.recent { margin-bottom: 4px; }
 .answer-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 
-/* 폴더 ⋯ 메뉴 */
+/* Folder ⋯ menu */
 .menu-wrap { position: relative; }
 .menu { position: absolute; right: 0; top: 100%; z-index: 10; min-width: 140px; background: white; border: 1px solid #e3e1db; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.12); padding: 4px; display: flex; flex-direction: column; }
 .menu button { text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
 .menu button:hover { background: #f0efec; }
 .menu-note { font-size: 11px; color: #6b6a65; padding: 6px 8px; }
 .company-list li.confirm { padding: 4px 6px; }
-/* ---------- Phase 10-5: 회사 비교 ---------- */
+/* ---------- Phase 10-5: company comparison ---------- */
 .compare .pick { border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 12px; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .compare .pick legend { padding: 0 4px; }
 .compare .pick label { display: inline-flex; align-items: center; gap: 4px; font-size: 0.9rem; cursor: pointer; }
@@ -169,11 +169,11 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .timeline li.error .mark { color: #cf222e; }
 .ms { margin-left: 6px; font-size: 0.75rem; color: #8c959f; }
 @keyframes pulse { 50% { opacity: 0.3; } }
-/* 코드가 붙인 확인: AI의 문장과 섞이지 않게 답 위에 따로 */
+/* Checks added by code: shown above the answer, apart from the AI's sentences */
 .system-note { margin: 6px 0; padding: 6px 10px; background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px; font-size: 0.85rem; }
 .unavailable { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
 .na-chip { font-size: 0.75rem; padding: 2px 8px; border-radius: 999px; background: #eaeef2; color: #57606a; }
-/* AI가 계산한 문장: 점선 밑줄 + 배지. 마우스를 올리면 설명 */
+/* Sentences the AI calculated: dotted underline + badge. Hover for an explanation */
 .sentence.inferred > span:first-child { text-decoration: underline dotted #8250df; text-underline-offset: 3px; }
 .calc { margin-left: 6px; font-size: 0.7rem; padding: 0 6px; border-radius: 8px; background: #fbefff; color: #8250df; cursor: help; }
 .chip-document { border-color: #0969da; color: #0969da; }
@@ -183,13 +183,13 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .how { margin-top: 12px; font-size: 0.85rem; }
 .how summary { color: #656d76; cursor: pointer; }
 
-/* ---------- Phase 10-7: 답변 기록 ---------- */
+/* ---------- Phase 10-7: answer history ---------- */
 .examples button.stale { color: #8c959f; border-style: dashed; }
 .saved-at { color: #8c959f; font-size: 0.8rem; }
 .repeat { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; padding: 8px 10px;
           background: #ddf4ff; border-radius: 6px; font-size: 0.85rem; }
 .repeat button { padding: 4px 10px; border: 1px solid #0969da; border-radius: 6px; background: white; color: #0969da; }
-/* ---------- 로그인 (Phase 11-3) ---------- */
+/* ---------- Sign-in (Phase 11-3) ---------- */
 .top .account { margin-left: auto; display: flex; align-items: center; gap: 10px; font-size: 0.85rem; color: #656d76; }
 .top .account button { border: 1px solid #d0d7de; background: white; border-radius: 6px; padding: 4px 10px; color: #1f2328; }
 .login-page { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -206,7 +206,7 @@ button.danger:not(.link) { background: #b42318; color: white; border: 0; border-
 .login-card .primary { padding: 9px; border: 0; border-radius: 6px; background: #1f6feb; color: white; }
 .login-card .primary:disabled { background: #8c959f; cursor: default; }
 
-/* ---------- 기록 지우기, 계정 설정 (Phase 11-3) ---------- */
+/* ---------- Clearing history, account settings (Phase 11-3) ---------- */
 .recent-head { display: flex; align-items: center; gap: 6px; }
 .recent-item { display: flex; gap: 4px; align-items: stretch; }
 .recent-item > button:first-child { flex: 1; }

@@ -3,8 +3,8 @@
 Usage: uv run --project backend python backend/ingest/index.py --collection <name> --chunks <file.jsonl> [<file.jsonl> ...]
 Example: ... --collection docs_v2_2 --chunks data/chunks/amat-10k-fy2025/llamaparse.jsonl data/chunks/amat-10k-fy2024/llamaparse.jsonl
 
-여러 문서를 한 컬렉션에 넣고, 문서는 메타데이터(doc_id, fiscal_year)로 구분한다 (decision 019).
-컬렉션 이름에는 청킹 버전이나 문서 구성을 넣어서, 서로 다른 구성을 나란히 비교할 수 있게 한다.
+Several documents go into one collection, told apart by metadata (doc_id, fiscal_year) (decision 019).
+Collection names carry the chunking version or document set, so different setups can be compared side by side.
 """
 
 import argparse
@@ -14,21 +14,21 @@ from pathlib import Path
 from pymilvus import DataType, MilvusClient
 from paths import MILVUS_URI
 from registry import get_doc
-from embedder import DIM, MODEL_NAME, load_embedder  # noqa: F401  (MODEL_NAME: 예전 import 호환)
+from embedder import DIM, MODEL_NAME, load_embedder  # noqa: F401  (MODEL_NAME: compatibility with old imports)
 
-DB_PATH = MILVUS_URI  # 파일 경로 = Milvus Lite, 서버 주소 = Milvus/Zilliz (paths.py)
+DB_PATH = MILVUS_URI  # a file path = Milvus Lite, a server address = Milvus/Zilliz (paths.py)
 
 
 def load_chunks(path: Path) -> list[dict]:
-    """jsonl: 한 줄에 청크 하나."""
+    """jsonl: one chunk per line."""
     with open(path, encoding="utf-8") as f:
         return [json.loads(line) for line in f if line.strip()]
 
 
 def create_collection(client: MilvusClient, name: str) -> None:
-    """CLI용: 컬렉션(= 테이블)을 처음부터 다시 만든다. 같은 이름이 있으면 지운다.
+    """For the CLI: rebuild the collection (= table) from scratch. Drops an existing one with the same name.
 
-    업로드 파이프라인은 이 함수를 쓰면 안 된다: 다른 문서들의 청크까지 사라진다 (ensure_collection을 쓴다).
+    The upload pipeline must not use this: other documents' chunks would vanish too (it uses ensure_collection).
     """
     if client.has_collection(name):
         client.drop_collection(name)
@@ -36,28 +36,28 @@ def create_collection(client: MilvusClient, name: str) -> None:
 
 
 def ensure_collection(client: MilvusClient, name: str) -> None:
-    """없을 때만 만든다."""
+    """Create only if missing."""
     if client.has_collection(name):
         return
 
-    # 스키마: 어떤 필드를 어떤 타입으로 저장할지 미리 정한다 (SQL의 CREATE TABLE과 비슷)
+    # Schema: decide up front which fields to store with which types (like SQL's CREATE TABLE)
     schema = MilvusClient.create_schema(auto_id=False, enable_dynamic_field=False)
     schema.add_field("chunk_id", DataType.VARCHAR, is_primary=True, max_length=64)  # 'amat-10k-fy2025:c0123'
-    schema.add_field("company_id", DataType.VARCHAR, max_length=32)  # 필터: 회사 경계 (decision 033)
-    schema.add_field("doc_id", DataType.VARCHAR, max_length=64)  # 필터: 특정 문서만
-    schema.add_field("doc_label", DataType.VARCHAR, max_length=32)  # 인용 표시: 'FY2025 10-K'
-    schema.add_field("doc_type", DataType.VARCHAR, max_length=16)  # 필터: 10-K / DEF 14A / 8-K
-    schema.add_field("fiscal_year", DataType.INT64)  # 필터: 특정 연도만
+    schema.add_field("company_id", DataType.VARCHAR, max_length=32)  # filter: company boundary (decision 033)
+    schema.add_field("doc_id", DataType.VARCHAR, max_length=64)  # filter: one document only
+    schema.add_field("doc_label", DataType.VARCHAR, max_length=32)  # citation label: 'FY2025 10-K'
+    schema.add_field("doc_type", DataType.VARCHAR, max_length=16)  # filter: 10-K / DEF 14A / 8-K
+    schema.add_field("fiscal_year", DataType.INT64)  # filter: one year only
     schema.add_field("vector", DataType.FLOAT_VECTOR, dim=DIM)
-    schema.add_field("text", DataType.VARCHAR, max_length=TEXT_BYTES)  # 원문. LLM과 화면에 보여줄 것
+    schema.add_field("text", DataType.VARCHAR, max_length=TEXT_BYTES)  # original text, shown to the LLM and the screen
     schema.add_field("page", DataType.INT64)
-    schema.add_field("section", DataType.VARCHAR, max_length=16)  # body / exhibit: 필터에 쓴다
+    schema.add_field("section", DataType.VARCHAR, max_length=16)  # body / exhibit: used in filters
     schema.add_field("heading", DataType.VARCHAR, max_length=HEADING_BYTES)
     schema.add_field("type", DataType.VARCHAR, max_length=16)
-    schema.add_field("locations", DataType.JSON)  # [{page, bbox}, ...]: 하이라이트에 쓴다
+    schema.add_field("locations", DataType.JSON)  # [{page, bbox}, ...]: used for highlights
 
-    # 인덱스: 벡터를 어떻게 찾을지. FLAT은 모든 벡터와 하나하나 비교하는 정확한 방식이다.
-    # 청크가 수백 개라 충분히 빠르다. 수백만 개가 되면 근사 인덱스(HNSW 등)를 쓴다
+    # Index: how to search vectors. FLAT is exact, comparing against every vector one by one.
+    # With hundreds of chunks it is fast enough. At millions, use an approximate index (HNSW, etc.)
     index_params = client.prepare_index_params()
     index_params.add_index(field_name="vector", index_type="FLAT", metric_type="COSINE")
 
@@ -71,7 +71,7 @@ def main(collection: str, chunk_files: list[Path]) -> None:
         print(f"loaded {len(part)} chunks from {path}")
         chunks += part
 
-    # 임베딩은 embed_text(맥락 머리글 포함)로 만든다. 저장하는 text는 원문이다
+    # Embeddings are made from embed_text (with the context header). The stored text is the original
     model = load_embedder()  # EMBED_BACKEND (embedder.py)
     vectors = model.encode(
         [c["embed_text"] for c in chunks],
@@ -89,20 +89,20 @@ def main(collection: str, chunk_files: list[Path]) -> None:
     print(f"collection '{collection}': {stats['row_count']} rows in {DB_PATH}")
 
 
-HEADING_BYTES, TEXT_BYTES = 512, 16384  # 스키마의 max_length와 같게
+HEADING_BYTES, TEXT_BYTES = 512, 16384  # same as max_length in the schema
 
 
 def fit(value: str, limit: int) -> str:
-    """Milvus VARCHAR의 max_length는 바이트 단위다. UTF-8 글자가 중간에서 잘리지 않게 자른다."""
+    """Milvus VARCHAR max_length is in bytes. Cut so no UTF-8 character is split in the middle."""
     data = value.encode("utf-8")
     return value if len(data) <= limit else data[:limit].decode("utf-8", errors="ignore")
 
 
 def build_rows(chunks: list[dict], vectors) -> list[dict]:
-    # 회사는 청크 파일이 아니라 레지스트리에서 가져온다: 사실의 출처는 한 곳이어야 한다.
-    # 그래서 예전에 만든 청크 파일도 다시 청킹하지 않고 그대로 쓸 수 있다
+    # The company comes from the registry, not the chunk file: a fact has one source of truth.
+    # So chunk files made earlier can be used as is without rechunking
     company_of = {d: get_doc(d)["company_id"] for d in {c["doc_id"] for c in chunks}}
-    for c in chunks:  # 본문은 자르면 근거가 사라진다: 조용히 자르지 말고 멈춘다
+    for c in chunks:  # cutting a body loses evidence: stop instead of cutting silently
         if len(c["text"].encode("utf-8")) > TEXT_BYTES:
             raise ValueError(f"{c['chunk_id']}: text is {len(c['text'].encode('utf-8'))} bytes > {TEXT_BYTES}")
     return [
@@ -117,7 +117,7 @@ def build_rows(chunks: list[dict], vectors) -> list[dict]:
             "text": c["text"],
             "page": c["page"],
             "section": c["section"],
-            # VARCHAR 필드는 None을 받지 않는다. 제목은 표시용이라 길면 잘라도 된다
+            # VARCHAR fields do not accept None. The heading is for display, so cutting a long one is fine
             "heading": fit(c["heading"] or "", HEADING_BYTES),
             "type": c["type"],
             "locations": c["locations"],
@@ -126,17 +126,17 @@ def build_rows(chunks: list[dict], vectors) -> list[dict]:
     ]
 
 
-PROGRESS_EVERY = 64  # 청크 이만큼마다 진행률을 알린다 (임베딩 묶음 32개의 두 배)
+PROGRESS_EVERY = 64  # report progress every this many chunks (twice the embedding batch of 32)
 
 
 def encode_with_progress(model, texts: list[str], on_progress=None, every: int = PROGRESS_EVERY):
-    """encode를 조각내서 진행률을 알린다. 결과는 한 번에 encode한 것과 같은 순서.
+    """Split encode into slices to report progress. Results come in the same order as one encode call.
 
-    전체를 먼저 길이순으로 정렬한 뒤 조각낸다: 조각마다 따로 정렬하면 긴 청크와 짧은 청크가 한 묶음에
-    섞여 패딩이 늘어난다 (decision 063의 측정에서 이 차이가 속도를 크게 바꿨다).
+    Sort everything by length first, then slice: sorting each slice separately mixes long and short chunks in a batch
+    and adds padding (in decision 063's measurements this difference changed speed a lot).
     """
     order = sorted(range(len(texts)), key=lambda i: -len(texts[i]))
-    vectors = [None] * len(texts)  # 벡터 한 줄씩: 모델이 무엇을 돌려주든 (배열, 리스트) 원래 자리에 넣는다
+    vectors = [None] * len(texts)  # one vector per row: whatever the model returns (array, list), it goes back in its original place
     for start in range(0, len(order), every):
         idx = order[start:start + every]
         part = model.encode([texts[i] for i in idx], batch_size=32, normalize_embeddings=True)
@@ -149,10 +149,10 @@ def encode_with_progress(model, texts: list[str], on_progress=None, every: int =
 
 def replace_document(client: MilvusClient, collection: str, doc_id: str, chunks: list[dict], model,
                      on_progress=None) -> int:
-    """업로드 파이프라인용: 이 문서의 청크를 지우고 다시 넣는다.
+    """For the upload pipeline: delete this document's chunks and insert them again.
 
-    Milvus는 같은 chunk_id를 insert해도 오류 없이 중복으로 넣는다. 그래서 다시 처리할 때는 먼저 지운다.
-    upsert만 쓰면 다시 파싱해서 청크 수가 줄었을 때 옛 청크가 남는다. 몇 번 돌려도 결과가 같다 (멱등성).
+    Milvus inserts the same chunk_id again as a duplicate without an error. So reprocessing deletes first.
+    With upsert alone, old chunks remain when reparsing produces fewer chunks. Any number of runs gives the same result (idempotent).
     """
     if any(c["doc_id"] != doc_id for c in chunks):
         raise ValueError("chunks from another document")

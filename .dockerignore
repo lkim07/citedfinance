@@ -1,25 +1,25 @@
-# 이미지에 넣지 않는 것. .gitignore와 별개다: Docker는 .gitignore를 읽지 않는다
+# What stays out of the image. Separate from .gitignore: Docker does not read .gitignore
 
-# 비밀
+# Secrets
 .env
 .env.*
 !.env.example
 **/.env
 **/.env.*
 
-# 데이터: 실행할 때 볼륨으로 붙인다
+# Data: mounted as a volume at run time
 data/
 *.pdf
 evals/runs/
 
-# 다시 만들 수 있는 것 (이미지 안에서 새로 설치한다)
+# Things that can be rebuilt (installed fresh inside the image)
 **/.venv
 **/node_modules
 **/__pycache__
 **/.pytest_cache
 frontend/dist
 
-# 실행에 필요 없는 것
+# Not needed at run time
 .git
 .github
 tests/

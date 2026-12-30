@@ -25,7 +25,7 @@ import store  # noqa: E402
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    email       TEXT NOT NULL UNIQUE,            -- 소문자로 저장한다
+    email       TEXT NOT NULL UNIQUE,            -- stored in lowercase
     name        TEXT,
     plan        TEXT NOT NULL DEFAULT 'free',    -- 'free' | 'unlimited'
     is_admin    INTEGER NOT NULL DEFAULT 0,
@@ -33,17 +33,17 @@ CREATE TABLE IF NOT EXISTS users (
     disabled_at TEXT,
     created_at  TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS identities (          -- 사용자 한 명, 로그인 방법 여러 개 (decision 051)
+CREATE TABLE IF NOT EXISTS identities (          -- one user, several sign-in methods (decision 051)
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id     INTEGER NOT NULL REFERENCES users(id),
-    provider    TEXT NOT NULL,                   -- 'password' (지금), 'google', 'github' (나중에)
-    subject     TEXT NOT NULL,                   -- password: 이메일. OAuth: 그 서비스의 사용자 id
-    secret_hash TEXT,                            -- password: argon2 해시. OAuth: NULL
+    provider    TEXT NOT NULL,                   -- 'password' (now), 'google', 'github' (later)
+    subject     TEXT NOT NULL,                   -- password: the email. OAuth: that service's user id
+    secret_hash TEXT,                            -- password: argon2 hash. OAuth: NULL
     created_at  TEXT NOT NULL,
     UNIQUE (provider, subject)
 );
 CREATE TABLE IF NOT EXISTS sessions (
-    token_hash   TEXT PRIMARY KEY,               -- 토큰 자체는 저장하지 않는다
+    token_hash   TEXT PRIMARY KEY,               -- the token itself is never stored
     user_id      INTEGER NOT NULL REFERENCES users(id),
     created_at   TEXT NOT NULL,
     expires_at   TEXT NOT NULL,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS login_failures (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS login_failures_email ON login_failures (email, created_at);
-CREATE TABLE IF NOT EXISTS usage_events (        -- 사용량 한도 (quotas.py): 질문, 업로드 한 번에 한 줄
+CREATE TABLE IF NOT EXISTS usage_events (        -- usage quotas (quotas.py): one row per question or upload
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL REFERENCES users(id),
     kind       TEXT NOT NULL,                    -- 'question' | 'upload'
@@ -78,33 +78,33 @@ INVITE_DAYS = 14
 MAX_FAILURES, FAILURE_WINDOW = 5, timedelta(minutes=15)
 PLANS = ("free", "unlimited")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-# 헷갈리는 글자(0/O, 1/I/L)를 뺀 초대 코드 글자: 사람이 받아 적는다
+# Invite code alphabet without confusable characters (0/O, 1/I/L): people copy it by hand
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
-_hasher = PasswordHasher()  # argon2id, 라이브러리 기본 비용 (OWASP 권장 범위)
-# 없는 이메일로 로그인해도 비밀번호 검사만큼 시간이 걸리게: 응답 시간으로 가입 여부를 알아내지 못하게
+_hasher = PasswordHasher()  # argon2id, the library's default cost (within OWASP's recommended range)
+# Signing in with an unknown email takes as long as a password check, so response time does not reveal who has an account
 _DUMMY_HASH = _hasher.hash("not-a-real-password")
 
 
 class AuthError(Exception):
-    """사용자에게 보여 줄 수 있는 이유를 담는다 (API가 4xx로 바꾼다)."""
+    """Carries a reason that can be shown to the user (the API turns it into a 4xx)."""
 
 
 class TooManyAttempts(AuthError):
     pass
 
 
-# --- 시간 -------------------------------------------------------------------------------------
+# --- Time -------------------------------------------------------------------------------------
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def _iso(t: datetime) -> str:
-    return t.isoformat()  # store.now()와 같은 모양: 문자열 비교가 시간 비교가 된다
+    return t.isoformat()  # same shape as store.now(): string comparison is time comparison
 
 
-# --- 연결과 기본 ---------------------------------------------------------------------------------
+# --- Connection and basics ---------------------------------------------------------------------------------
 
 def connect(path=None) -> sqlite3.Connection:
     conn = store.connect(path)
@@ -137,7 +137,7 @@ def verify_password(stored_hash: str, password: str) -> bool:
 
 
 def public(user: sqlite3.Row | dict) -> dict:
-    """API로 내보내는 사용자 정보 (해시는 절대 포함하지 않는다)."""
+    """User info sent out by the API (never includes hashes)."""
     u = dict(user)
     return {"id": u["id"], "email": u["email"], "name": u["name"], "plan": u["plan"],
             "is_admin": bool(u["is_admin"])}
@@ -155,7 +155,7 @@ def find_user(conn: sqlite3.Connection, email: str) -> dict | None:
 
 def _insert_user(conn, email: str, password: str, name=None, invited_by=None, is_admin=False,
                  plan="free") -> int:
-    """트랜잭션은 부르는 쪽이 연다 (가입: 초대 코드 사용과 한 묶음)."""
+    """The caller opens the transaction (sign-up: one unit with using the invite code)."""
     if plan not in PLANS:
         raise AuthError(f"unknown plan '{plan}'")
     secret = hash_password(password)
@@ -171,22 +171,22 @@ def _insert_user(conn, email: str, password: str, name=None, invited_by=None, is
 
 
 def create_user(conn, email: str, password: str, **kwargs) -> int:
-    """관리자 명령어용 (초대 코드 없이)."""
+    """For admin commands (no invite code)."""
     email = normalize_email(email)
     with conn:
         return _insert_user(conn, email, password, **kwargs)
 
 
-# --- 초대 코드와 가입 ------------------------------------------------------------------------------
+# --- Invite codes and sign-up ------------------------------------------------------------------------------
 
 def normalize_code(code: str) -> str:
-    """'gkuh rrr4-r4ma', 'GKUHRRR4R4MA' -> 'GKUH-RRR4-R4MA'. 대소문자, 띄어쓰기, 붙임표는 사람마다 다르게 적는다."""
+    """'gkuh rrr4-r4ma', 'GKUHRRR4R4MA' -> 'GKUH-RRR4-R4MA'. People write case, spaces and hyphens differently."""
     plain = re.sub(r"[^A-Z0-9]", "", (code or "").upper())
     return "-".join(plain[i:i + 4] for i in range(0, len(plain), 4))
 
 
 def create_invite(conn, created_by: int | None = None, note: str | None = None, days: int = INVITE_DAYS) -> str:
-    """코드는 한 번만 보여 준다. DB에는 해시만 남는다."""
+    """The code is shown once. Only its hash stays in the DB."""
     code = "-".join("".join(secrets.choice(CODE_ALPHABET) for _ in range(4)) for _ in range(3))
     t = _now()
     with conn:
@@ -196,10 +196,10 @@ def create_invite(conn, created_by: int | None = None, note: str | None = None, 
 
 
 def signup(conn, email: str, password: str, invite_code: str, name: str | None = None) -> int:
-    """초대 코드 사용과 사용자 만들기를 한 트랜잭션으로: 둘 중 하나가 실패하면 둘 다 없던 일이 된다.
+    """Using the invite code and creating the user in one transaction: if either fails, neither happened.
 
-    코드는 조건부 UPDATE 한 번으로 '쓰지 않았고 만료되지 않았으면 사용'한다: 두 사람이 같은 코드로
-    동시에 가입해도 한 명만 성공한다 (확인 따로, 쓰기 따로면 둘 다 통과한다).
+    The code is 'used if unused and unexpired' with a single conditional UPDATE: if two people sign up
+    with the same code at once, only one succeeds (a separate check and write would let both through).
     """
     email = normalize_email(email)
     code_hash = _sha256(normalize_code(invite_code))
@@ -210,14 +210,14 @@ def signup(conn, email: str, password: str, invite_code: str, name: str | None =
         cur = conn.execute("UPDATE invites SET used_by = ?, used_at = ? WHERE code_hash = ?"
                            " AND used_by IS NULL AND expires_at > ?", (user_id, now, code_hash, now))
         if cur.rowcount != 1:
-            raise AuthError("this invite code is not valid (unknown, already used or expired)")  # 롤백된다
+            raise AuthError("this invite code is not valid (unknown, already used or expired)")  # rolled back
     return user_id
 
 
-# --- 로그인 ---------------------------------------------------------------------------------------
+# --- Sign-in ---------------------------------------------------------------------------------------
 
 def authenticate(conn, email: str, password: str) -> dict:
-    """맞으면 사용자, 틀리면 AuthError. 같은 이메일로 15분에 5번 틀리면 TooManyAttempts."""
+    """The user if correct, AuthError if not. Five failures for the same email within 15 minutes raise TooManyAttempts."""
     email = normalize_email(email)
     since = _iso(_now() - FAILURE_WINDOW)
     failures = conn.execute("SELECT COUNT(*) FROM login_failures WHERE email = ? AND created_at > ?",
@@ -230,20 +230,20 @@ def authenticate(conn, email: str, password: str) -> dict:
     if not (row and ok) or row["disabled_at"]:
         with conn:
             conn.execute("INSERT INTO login_failures (email, created_at) VALUES (?, ?)", (email, _iso(_now())))
-        # 이메일이 없는지, 비밀번호가 틀렸는지 구분하지 않는다: 가입 여부를 알려 주지 않는다
+        # Do not distinguish an unknown email from a wrong password: never reveal whether someone has an account
         raise AuthError("wrong email or password")
     with conn:
         conn.execute("DELETE FROM login_failures WHERE email = ?", (email,))
-        if _hasher.check_needs_rehash(row["secret_hash"]):  # 해시 비용을 올리면 다음 로그인 때 새 비용으로
+        if _hasher.check_needs_rehash(row["secret_hash"]):  # if the hash cost is raised, the next sign-in uses the new cost
             conn.execute("UPDATE identities SET secret_hash = ? WHERE provider = 'password' AND subject = ?",
                          (_hasher.hash(password), email))
     return get_user(conn, row["id"])
 
 
-# --- 세션 -----------------------------------------------------------------------------------------
+# --- Sessions -----------------------------------------------------------------------------------------
 
 def create_session(conn, user_id: int) -> str:
-    token = secrets.token_urlsafe(32)  # 256비트
+    token = secrets.token_urlsafe(32)  # 256 bits
     t = _now()
     with conn:
         conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at)"
@@ -253,7 +253,7 @@ def create_session(conn, user_id: int) -> str:
 
 
 def session_user(conn, token: str | None) -> dict | None:
-    """쿠키의 토큰 -> 사용자. 만료, 비활성 사용자면 None. 쓰는 동안 만료를 늦춘다 (하루에 한 번만 기록)."""
+    """Cookie token -> user. None if expired or the user is inactive. Extends expiry while in use (recorded at most once a day)."""
     if not token:
         return None
     t = _now()
@@ -279,10 +279,10 @@ def end_sessions(conn, user_id: int) -> int:
         return conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,)).rowcount
 
 
-# --- 관리자 ---------------------------------------------------------------------------------------
+# --- Admin ---------------------------------------------------------------------------------------
 
 def set_password(conn, user_id: int, password: str) -> None:
-    """비밀번호를 바꾸고 모든 세션을 끝낸다 (도난당한 세션이 있었다면 같이 끝난다)."""
+    """Change the password and end every session (ending any stolen session too)."""
     secret = hash_password(password)
     with conn:
         conn.execute("UPDATE identities SET secret_hash = ? WHERE user_id = ? AND provider = 'password'",
@@ -291,7 +291,7 @@ def set_password(conn, user_id: int, password: str) -> None:
 
 
 def set_name(conn, user_id: int, name: str | None) -> None:
-    """표시 이름 (화면 오른쪽 위). 빈 값이면 이메일을 보여 준다."""
+    """Display name (top right of the screen). Empty shows the email."""
     name = (name or "").strip() or None
     if name and len(name) > 80:
         raise AuthError("name is too long (80 characters at most)")
@@ -313,16 +313,16 @@ def disable(conn, user_id: int) -> None:
 
 
 def unlock(conn, email: str) -> int:
-    """로그인 실패 기록을 지운다 (관리자: 본인 확인을 마친 사용자가 15분을 기다리지 않게)."""
+    """Clear sign-in failure records (admin: so a user whose identity was confirmed need not wait 15 minutes)."""
     with conn:
         return conn.execute("DELETE FROM login_failures WHERE email = ?", (normalize_email(email),)).rowcount
 
 
 def adopt_answers(conn, user_id: int) -> int:
-    """주인 없는 답변 기록(로그인을 붙이기 전의 기록)을 이 사용자의 것으로 (Phase 11-3, 결정: 관리자 소유)."""
+    """Assign answer records with no owner (from before sign-in existed) to this user (Phase 11-3, decision: owned by the admin)."""
     with conn:
         return conn.execute("UPDATE answers SET user_id = ? WHERE user_id IS NULL", (user_id,)).rowcount
 
 
 def temporary_password() -> str:
-    return secrets.token_urlsafe(12)  # 16글자
+    return secrets.token_urlsafe(12)  # 16 characters

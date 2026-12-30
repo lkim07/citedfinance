@@ -59,10 +59,10 @@ still be stated in a report source."""
 
 
 def load_chunks() -> dict[str, str]:
-    """모든 문서의 LlamaParse 청크. 청크 ID에 문서 ID가 들어 있어서 겹치지 않는다.
+    """LlamaParse chunks of every document. Chunk IDs contain the document ID, so they never collide.
 
-    답변 LLM이 본 것과 같은 모양으로 보여 준다: 제목 줄까지. Lam의 표는 단위("(in thousands)")가
-    제목 자리에만 있어서, 본문만 보여 주면 채점 LLM이 단위를 확인할 수 없다 (Phase 9-4).
+    Shown in the same shape the answer LLM saw, title line included. Lam's tables have the unit ("(in thousands)")
+    only in the title, so showing only the body leaves the judge LLM unable to check units (Phase 9-4).
     """
     chunks = {}
     for path in sorted(CHUNKS_DIR.glob("*/llamaparse.jsonl")):
@@ -74,7 +74,7 @@ def load_chunks() -> dict[str, str]:
 
 def judge_sentence(llm, model: str, chunks: dict[str, str], question: str, sentence: str,
                    citations: list[str], inferred: bool) -> Verdict:
-    """문장 하나를, 그 문장이 인용한 청크만 보여 주고 판정한다."""
+    """Judge one sentence, showing only the chunks that sentence cites."""
     sources = "\n\n---\n\n".join(f"[{cid}]\n{chunks.get(cid, '(missing chunk)')}" for cid in citations)
     tag = "INFERRED " if inferred else ""
     response = llm.responses.parse(
@@ -88,7 +88,7 @@ def judge_sentence(llm, model: str, chunks: dict[str, str], question: str, sente
 
 def judge(run_path: Path) -> None:
     chunks = load_chunks()
-    # 계산 출처(브리지)는 청크 파일에 없다: 실행 기록에 함께 저장된 텍스트를 쓴다
+    # Computed sources (the bridge) are not in the chunk files: use the text saved in the run record
     for line in run_path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             chunks.update(json.loads(line).get("computed", {}))
@@ -121,12 +121,12 @@ def judge(run_path: Path) -> None:
 
 
 def sample(judge_path: Path, n: int, seed: int) -> None:
-    """사람이 직접 채점할 문장을 무작위로 고른다. 판정관의 답은 숨긴다(먼저 보면 따라가게 된다)."""
+    """Randomly pick sentences for a person to score. The judge's verdict is hidden (seeing it first biases you toward it)."""
     rows = [json.loads(line) for line in judge_path.read_text(encoding="utf-8").splitlines() if line.strip()]
     chunks = load_chunks()
     picked = random.Random(seed).sample(rows, min(n, len(rows)))
     out = Path("evals/judge_labels.csv")
-    with open(out, "w", encoding="utf-8-sig", newline="") as f:  # utf-8-sig: 엑셀에서 열어도 안 깨진다
+    with open(out, "w", encoding="utf-8-sig", newline="") as f:  # utf-8-sig: does not garble when opened in Excel
         w = csv.writer(f)
         w.writerow(["key", "inferred", "sentence", "sources", "human_label"])
         for r in picked:
@@ -136,7 +136,7 @@ def sample(judge_path: Path, n: int, seed: int) -> None:
 
 
 def agree(judge_path: Path, labels_path: Path) -> None:
-    """사람 라벨과 판정관 라벨이 얼마나 일치하는지."""
+    """How well human labels and judge labels agree."""
     judged = {r["key"]: r for r in (json.loads(l) for l in judge_path.read_text(encoding="utf-8").splitlines() if l.strip())}
     with open(labels_path, encoding="utf-8-sig") as f:
         human = [row for row in csv.DictReader(f) if row["human_label"].strip()]
@@ -145,7 +145,7 @@ def agree(judge_path: Path, labels_path: Path) -> None:
     same = sum(h == j for h, j in pairs)
     print(f"agreement: {same}/{len(pairs)} ({same / len(pairs):.0%})\n")
 
-    # 혼동 행렬: 행 = 사람, 열 = 판정관
+    # Confusion matrix: rows = human, columns = judge
     print(f"{'human \\ judge':<22}" + "".join(f"{l[:12]:>14}" for l in LABELS))
     for h in LABELS:
         print(f"{h:<22}" + "".join(f"{sum(1 for a, b in pairs if a == h and b == j):>14}" for j in LABELS))
@@ -158,10 +158,10 @@ def agree(judge_path: Path, labels_path: Path) -> None:
 
 
 def adversarial(cases_path: Path) -> None:
-    """일부러 틀린 문장을 심어서, 판정관이 잡아내는지 본다. 정답 라벨이 확실한 시험이다."""
+    """Plant deliberately wrong sentences and see whether the judge catches them. A test with certain gold labels."""
     cases = [json.loads(l) for l in cases_path.read_text(encoding="utf-8-sig").splitlines() if l.strip()]
     chunks = load_chunks()
-    for c in cases:  # 계산 출처를 쓰는 시험 문항은 그 텍스트를 직접 들고 있다
+    for c in cases:  # test cases that use a computed source carry its text themselves
         chunks.update(c.get("computed", {}))
     llm = OpenAI()
     model = os.environ.get("JUDGE_MODEL") or os.environ["OPENAI_MODEL"]
@@ -177,7 +177,7 @@ def adversarial(cases_path: Path) -> None:
             controls_ok += ok
         else:
             planted += 1
-            ok = v.label != "supported"  # 틀린 문장을 supported라고 하지만 않으면 "잡았다"
+            ok = v.label != "supported"  # "caught" unless it calls a wrong sentence supported
             caught += ok
             by_kind[c["kind"]][0] += ok
             by_kind[c["kind"]][1] += 1

@@ -41,7 +41,7 @@ def test_windows_are_utc_day_and_month():
     assert quotas.window("question", T) == (datetime(2026, 12, 31, tzinfo=timezone.utc),
                                             datetime(2027, 1, 1, tzinfo=timezone.utc))
     assert quotas.window("upload", T) == (datetime(2026, 12, 1, tzinfo=timezone.utc),
-                                          datetime(2027, 1, 1, tzinfo=timezone.utc))  # 12월 다음은 1월
+                                          datetime(2027, 1, 1, tzinfo=timezone.utc))  # January follows December
 
 
 def test_free_plan_stops_at_the_limit_and_resets(conn):
@@ -53,8 +53,8 @@ def test_free_plan_stops_at_the_limit_and_resets(conn):
         quotas.check(conn, u, "question", T)
     assert e.value.detail() == {"message": str(e.value), "kind": "question", "limit": 30, "used": 30,
                                 "resets_at": "2027-01-01T00:00:00+00:00"}
-    quotas.check(conn, u, "question", datetime(2027, 1, 1, 0, 1, tzinfo=timezone.utc))  # 다음 날은 다시 0
-    quotas.check(conn, u, "upload", T)  # 질문과 업로드는 따로 센다
+    quotas.check(conn, u, "question", datetime(2027, 1, 1, 0, 1, tzinfo=timezone.utc))  # the next day starts at 0 again
+    quotas.check(conn, u, "upload", T)  # questions and uploads are counted separately
 
 
 def test_unlimited_plan_is_never_limited(conn):
@@ -105,13 +105,13 @@ def test_ask_counts_answers_and_stops_before_calling_the_llm(client, conn, monke
     monkeypatch.setitem(quotas.KINDS, "question", {"limit": 2, "window": "day"})
     q = {"question": "Why did it change?", "company_id": "vlo"}
     client.calls["fail"] = True
-    assert client.post("/ask", json=q).status_code == 500  # 서버 오류는 한도를 쓰지 않는다
+    assert client.post("/ask", json=q).status_code == 500  # server errors do not use quota
     client.calls["fail"] = False
     assert client.post("/ask", json=q).status_code == 200
     assert client.post("/ask", json=q).status_code == 200
     r = client.post("/ask", json=q)
     assert r.status_code == 429 and r.json()["detail"]["used"] == 2
-    assert client.calls["n"] == 3  # 한도에 닿은 질문은 LLM까지 가지 않았다
+    assert client.calls["n"] == 3  # the question at the limit never reached the LLM
     me = client.get("/me").json()
     assert me["usage"]["question"]["used"] == 2 and me["usage"]["question"]["limit"] == 2
 
@@ -135,4 +135,4 @@ def test_uploads_count_new_documents_only(client, conn, monkeypatch, tmp_path):
     assert quotas.used(conn, client.user["id"], "upload") == 1
     r = send(cover_pdf(fy_line="For the fiscal year ended June 30, 2024"))
     assert r.status_code == 429 and r.json()["detail"]["kind"] == "upload"
-    assert uploads.WORKER["worker"].jobs == ["u1-lam-10k-fy2025"]  # 두 번째는 처리되지 않았다
+    assert uploads.WORKER["worker"].jobs == ["u1-lam-10k-fy2025"]  # the second one was not processed

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ApiError, changePassword, updateMe, type Quota, type User } from "./api";
 
-/** '12 of 30 used today · resets Jan 1, 4:00 PM' (초기화 시각은 사용자의 시간대로) */
+/** '12 of 30 used today · resets Jan 1, 4:00 PM' (reset time in the user's time zone) */
 function quotaText(q: Quota, period: string): string {
   const reset = new Date(q.resets_at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
   return q.limit === null ? `${q.used} used ${period} (no limit)` : `${q.used} of ${q.limit} used ${period} · resets ${reset}`;
@@ -13,8 +13,8 @@ const PLAN_TEXT: Record<User["plan"], string> = {
 };
 
 /**
- * 내 계정 (Phase 11-3): 표시 이름, 비밀번호, 플랜.
- * 플랜 변경은 아직 화면에서 못 한다: 결제를 붙이기 전(클로즈 베타)에는 관리자가 바꾼다.
+ * My account (Phase 11-3): display name, password, plan.
+ * Plans cannot be changed on screen yet: until payments are added (closed beta), an admin changes them.
  */
 export default function Settings({ user, onChanged, onClose }: {
   user: User;

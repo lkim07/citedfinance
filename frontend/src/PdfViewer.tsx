@@ -1,22 +1,22 @@
-// 오른쪽: PDF 한 페이지 + 하이라이트 사각형.
+// Right side: one PDF page + highlight rectangles.
 //
-// 좌표 변환: 화면 px = PDF 포인트 × 배율, 배율 = 화면에 그린 폭(px) / 페이지 원래 폭(pt).
-// - 화면 폭: 이 칸의 폭(ResizeObserver) × 확대 비율(zoom)
-// - 페이지 원래 폭: API에는 없다. react-pdf가 페이지를 읽을 때 알려 준다 (onLoadSuccess의 originalWidth)
-// 좌표는 PyMuPDF 기준(왼쪽 위 원점)이라 y를 뒤집지 않는다.
+// Coordinate conversion: screen px = PDF points × scale, scale = drawn width on screen (px) / page's original width (pt).
+// - Screen width: this pane's width (ResizeObserver) × zoom
+// - Page's original width: not in the API. react-pdf reports it when it reads the page (originalWidth in onLoadSuccess)
+// Coordinates follow PyMuPDF (origin at top left), so y is not flipped.
 //
-// 깜빡임 없애기 (Phase 8-4 사용자 피드백):
-// 1) 이중 버퍼: 새 페이지/폭은 보이지 않는 곳에서 그리고, 다 그려지면(onRenderSuccess) 그때 바꿔 끼운다.
-//    그동안은 이전 페이지가 그대로 보인다. 같은 페이지 안에서 하이라이트만 바뀌면 다시 그리지 않는다.
-// 2) 폭 흔들림: 세로 스크롤바가 생겼다 없어지며 폭이 바뀌고 -> 다시 그리고 -> 스크롤바가 바뀌는 고리.
-//    스크롤바 자리를 항상 비워 두고(scrollbar-gutter), 폭은 8px 단위로, 크기 조절이 멈춘 뒤에만 반영한다.
+// Removing flicker (Phase 8-4 user feedback):
+// 1) Double buffering: a new page/width is drawn offscreen and swapped in once fully drawn (onRenderSuccess).
+//    Meanwhile the previous page stays visible. If only highlights change within the same page, nothing is redrawn.
+// 2) Width jitter: a loop where the vertical scrollbar appears and disappears, changing the width -> redraw -> scrollbar changes.
+//    Always reserve the scrollbar's room (scrollbar-gutter), round the width to 8px, and apply it only after resizing stops.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/TextLayer.css";
 import type { Highlight, Source } from "./api";
 import { firstTarget, pdfUrl } from "./api";
 
-// worker 설정은 react-pdf를 쓰는 바로 이 파일에 둬야 한다 (react-pdf README)
+// The worker setup must live in this very file that uses react-pdf (react-pdf README)
 pdfjs.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
 
 const ZOOMS = [0.75, 1, 1.25, 1.5, 2];
@@ -24,15 +24,15 @@ const ZOOMS = [0.75, 1, 1.25, 1.5, 2];
 type Rendered = { docId: string; page: number; width: number; pageWidthPt: number };
 
 export function PdfViewer({ source }: { source: Source | null }) {
-  const [box, setBox] = useState<HTMLDivElement | null>(null); // 스크롤 칸 (callback ref: 요소가 바뀌어도 다시 잰다)
+  const [box, setBox] = useState<HTMLDivElement | null>(null); // the scroll pane (callback ref: remeasures even if the element changes)
   const [fitWidth, setFitWidth] = useState(800);
   const [zoom, setZoom] = useState(1);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(1);
-  const [shown, setShown] = useState<Rendered | null>(null); // 지금 화면에 보이는(다 그려진) 페이지
+  const [shown, setShown] = useState<Rendered | null>(null); // the page currently visible (fully drawn)
   const pendingWidthPt = useRef<number | null>(null);
 
-  // 칸의 폭: 크기 조절이 멈춘 뒤(150ms)에만, 8px 단위로
+  // The pane's width: only after resizing stops (150ms), in 8px steps
   useEffect(() => {
     if (!box) return;
     let timer: number | undefined;
@@ -50,7 +50,7 @@ export function PdfViewer({ source }: { source: Source | null }) {
     };
   }, [box]);
 
-  // 출처가 바뀌면 그 출처의 첫 하이라이트 페이지로 (렌더링 중에 이전 출처와 비교: React 문서 권장 패턴)
+  // When the source changes, go to that source's first highlighted page (compared with the previous source during render: the pattern React's docs recommend)
   const [shownSource, setShownSource] = useState<Source | null>(null);
   if (source !== shownSource) {
     setShownSource(source);
@@ -68,7 +68,7 @@ export function PdfViewer({ source }: { source: Source | null }) {
     }
   }, [docId, page, width]);
 
-  // 바꿔 끼운 뒤, 첫 하이라이트 높이로 스크롤
+  // After swapping, scroll to the height of the first highlight
   useEffect(() => {
     if (!source || !shown || !box || shown.docId !== source.doc_id) return;
     const target = firstTarget(source);
@@ -120,7 +120,7 @@ export function PdfViewer({ source }: { source: Source | null }) {
                 </>
               )}
               {needsRender && (
-                // 보이지 않게 그린다. 다 그려지면 onRendered가 위의 "보이는 페이지"와 바꿔 끼운다
+                // Drawn invisibly. Once fully drawn, onRendered swaps it with the "visible page" above
                 <div className={ready ? "page-pending" : undefined}>
                   <Page key={`pending-${docId}-${page}-${width}`} pageNumber={page} width={width}
                         renderAnnotationLayer={false} loading=""

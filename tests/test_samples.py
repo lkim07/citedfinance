@@ -1,6 +1,6 @@
-"""샘플 복사 (decision 060, 베타 피드백 1.1, 2.3): 사용자마다 자기 샘플 복사본을 받는다.
+"""Sample copies (decision 060, beta feedback 1.1, 2.3): each user gets their own copy of the samples.
 
-Milvus Lite와 실제 DB로 확인한다 (CI에는 Milvus가 없어서 건너뛴다).
+Checked with Milvus Lite and a real DB (skipped in CI, which has no Milvus).
 """
 
 import json
@@ -24,13 +24,13 @@ def world(tmp_path):
 
     db = tmp_path / "app.db"
     conn = store.connect(db)
-    accounts.connect(db).close()  # 계정 표
+    accounts.connect(db).close()  # the accounts tables
     acc = accounts.connect(db)
     admin = accounts.create_user(acc, "admin@x.com", "long-password-1", is_admin=True)
     alice = accounts.create_user(acc, "alice@x.com", "long-password-1")
     acc.close()
 
-    store.add_company(conn, "vlo", "Valero Energy", "VLO")  # 샘플 원본 (owner NULL)
+    store.add_company(conn, "vlo", "Valero Energy", "VLO")  # sample original (owner NULL)
     store.add_document(conn, {"doc_id": "vlo-10k-fy2025", "company_id": "vlo", "doc_type": "10-K",
                               "fiscal_year": 2025, "period_end": None, "file": "uploads/vlo/vlo-10k-fy2025.pdf",
                               "sha256": "v" * 64}, "ready")
@@ -69,7 +69,7 @@ def test_user_gets_a_private_copy_with_the_same_vectors(world):
     assert company["owner_id"] == alice and company["sample_of"] == "vlo" and company["name"] == "Valero Energy"
     doc = store.get_document(conn, new)
     assert doc["status"] == "ready" and doc["sample_of"] == "vlo-10k-fy2025"
-    assert doc["file"] == "uploads/vlo/vlo-10k-fy2025.pdf"  # PDF는 원본과 같이 쓴다
+    assert doc["file"] == "uploads/vlo/vlo-10k-fy2025.pdf"  # the PDF is shared with the original
 
     rows = milvus.query("docs_v3", filter=f'doc_id == "{new}"', output_fields=["chunk_id", "company_id", "vector"])
     assert sorted(r["chunk_id"] for r in rows) == [f"{new}:c000{i}" for i in range(3)]
@@ -85,11 +85,11 @@ def test_deleted_samples_stay_deleted_until_restore(world):
 
     conn, milvus, admin, alice = world
     new = samples.give(conn, milvus, "docs_v3", alice)[0]
-    assert samples.give(conn, milvus, "docs_v3", alice) == []  # 이미 받았다
-    store.delete_document(conn, new)  # 사용자가 지웠다
-    assert samples.give(conn, milvus, "docs_v3", alice) == []  # 서버를 다시 켜도 다시 생기지 않는다
+    assert samples.give(conn, milvus, "docs_v3", alice) == []  # already received
+    store.delete_document(conn, new)  # the user deleted it
+    assert samples.give(conn, milvus, "docs_v3", alice) == []  # it does not come back after a server restart
     milvus.delete("docs_v3", filter=f'doc_id == "{new}"')
-    assert samples.give(conn, milvus, "docs_v3", alice, mode="restore") == [new]  # '샘플 다시 받기'
+    assert samples.give(conn, milvus, "docs_v3", alice, mode="restore") == [new]  # 'Restore samples'
 
 
 def test_admin_gets_no_copies_and_new_samples_reach_everyone(world):
@@ -97,7 +97,7 @@ def test_admin_gets_no_copies_and_new_samples_reach_everyone(world):
 
     conn, milvus, admin, alice = world
     assert samples.give_everyone(conn, milvus, "docs_v3") == {alice: [f"u{alice}-vlo-10k-fy2025"]}
-    assert samples.give_everyone(conn, milvus, "docs_v3") == {}  # 두 번째는 할 일이 없다
+    assert samples.give_everyone(conn, milvus, "docs_v3") == {}  # nothing to do the second time
 
 
 def test_shared_pdf_is_kept_while_another_document_uses_it(world):
@@ -105,6 +105,6 @@ def test_shared_pdf_is_kept_while_another_document_uses_it(world):
 
     conn, milvus, admin, alice = world
     new = samples.give(conn, milvus, "docs_v3", alice)[0]
-    assert store.file_in_use(conn, "uploads/vlo/vlo-10k-fy2025.pdf", new)  # 원본이 아직 쓴다
+    assert store.file_in_use(conn, "uploads/vlo/vlo-10k-fy2025.pdf", new)  # the original still uses it
     store.delete_document(conn, "vlo-10k-fy2025")
     assert not store.file_in_use(conn, "uploads/vlo/vlo-10k-fy2025.pdf", new)

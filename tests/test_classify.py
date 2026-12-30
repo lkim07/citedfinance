@@ -1,4 +1,4 @@
-"""질문 분류 테스트: 규칙, 확신 여부, 계단식 (LLM은 가짜)."""
+"""Question classification tests: rules, confidence, cascade (the LLM is fake)."""
 from types import SimpleNamespace as NS
 
 from classify import Route, classify, rule_classify
@@ -28,7 +28,7 @@ def test_question_type_rules():
 
 
 class FakeLLM:
-    """responses.parse만 흉내 낸다. 몇 번 불렸는지 센다."""
+    """Mimics only responses.parse. Counts how many times it was called."""
     def __init__(self, route):
         self.calls = 0
         self.responses = self

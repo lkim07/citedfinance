@@ -1,17 +1,17 @@
-"""TTM (trailing twelve months, 최근 12개월) 숫자 (Phase 10-6, decision 048).
+"""TTM (trailing twelve months) numbers (Phase 10-6, decision 048).
 
-    TTM = 최근 10-K의 1년치 + 10-Q의 올해 누적 - 10-Q의 작년 같은 기간 누적
+    TTM = the latest 10-K's full year + the 10-Q's year-to-date - the 10-Q's same period last year
 
-10-Q에는 4분기가 없다 (4분기는 10-K의 1년치 안에만 있다). 그래서 분기 네 개를 더하지 않고 위 식을 쓴다.
-10-K 하나와 그다음 해의 10-Q 하나면 된다: 10-Q가 작년 같은 기간을 비교 열로 싣기 때문이다.
+10-Qs have no fourth quarter (Q4 exists only inside the 10-K's full year). So the formula above is used instead of adding four quarters.
+One 10-K and one 10-Q from the following year are enough, because the 10-Q carries last year's same period as a comparison column.
 
-지키는 것:
-- 합계 줄만 계산한다. 10-Q는 작년 숫자를 '올해 방식으로 재분류'할 수 있어서(Valero 10-Q 9쪽),
-  세부 항목(원가 구성 등)은 10-K와 정의가 다를 수 있다. 합계는 재분류해도 거의 바뀌지 않는다.
-- 세 숫자의 단위가 같아야 한다. 하나라도 없으면 그 항목은 계산하지 않는다 (0으로 보지 않는다).
-- 계산한 TTM끼리 검산한다 (순이익 = 세전이익 - 세금 등). 틀리면 재분류나 잘못 읽은 것: TTM을 쓰지 않는다.
-- EPS는 근사치다: 주식 수가 분기마다 달라서 EPS의 합은 '연간 순이익 / 연간 주식 수'와 다르다.
-  업계 관행(분기 EPS의 합)대로 계산하고 그렇다고 표시한다.
+What it guards:
+- Only total lines are computed. A 10-Q can 'reclassify last year's numbers the way this year reports them' (Valero 10-Q p9),
+  so detail items (cost components, etc.) may be defined differently from the 10-K. Totals barely change under reclassification.
+- The three numbers must share a unit. If any is missing, that item is not computed (not treated as 0).
+- Computed TTMs are checked against each other (net income = pretax income - taxes, etc.). If they fail, something was reclassified or misread: TTM is not used.
+- EPS is approximate: share counts differ by quarter, so the sum of EPS differs from 'annual net income / annual shares'.
+  It is computed the industry way (sum of quarterly EPS) and labelled as such.
 """
 
 from metrics import Metric, company_metrics
@@ -24,10 +24,10 @@ ITEMS = {
     "cash_flow": ["net_income", "depreciation_amortization", "share_based_compensation", "operating_cash_flow",
                   "capital_expenditures", "share_repurchases", "dividends_paid"],
 }
-# 주식 수는 더하고 빼지 않는다: 가장 최근 분기(3개월)의 가중평균 주식 수를 쓴다
+# Share counts are not added or subtracted: use the weighted average shares of the latest quarter (3 months)
 LATEST = {"income_statement": ["shares_basic", "shares_diluted"]}
 EPS_NOTE = "TTM EPS = sum of quarterly EPS (an approximation: share counts change each quarter)"
-CHECKS = [  # (결과, [(부호, 항목)]): TTM끼리도 성립해야 한다
+CHECKS = [  # (result, [(sign, item)]): must hold among TTMs too
     ("net_income", [(1, "pretax_income"), (-1, "tax_provision")]),
     ("net_income_attributable", [(1, "net_income"), (-1, "noncontrolling_interests")]),
 ]
@@ -43,9 +43,9 @@ def _ref(f: dict) -> dict:
 
 
 def build_ttm(annual_facts: list[dict], annual_doc: dict, quarter_facts: list[dict], quarter_doc: dict) -> dict:
-    """{'facts': TTM 숫자들, 'doc': 지표 계산용 문서 정보, 'problems': 못 쓰는 이유, 'months': 10-Q 누적 개월}.
+    """{'facts': TTM numbers, 'doc': document info for metric calculation, 'problems': reasons it cannot be used, 'months': 10-Q year-to-date months}.
 
-    TTM 숫자 하나 = period(10-Q의 회계연도), months 12, period_end(10-Q 결산일). sources에 계산 재료 세 개.
+    One TTM number = period (the 10-Q's fiscal year), months 12, period_end (the 10-Q's period end). sources holds the three inputs.
     """
     fy = quarter_doc["fiscal_year"]
     problems = []
@@ -74,7 +74,7 @@ def build_ttm(annual_facts: list[dict], annual_doc: dict, quarter_facts: list[di
                 "doc_id": quarter_doc["doc_id"], "statement": statement, "item": item, "label": now["label"],
                 "period": fy, "months": 12, "period_end": quarter_doc["period_end"],
                 "value": round(value, 4) if now["unit"] == "USD_per_share" else value, "unit": now["unit"],
-                "page": now["page"], "chunk_id": now["chunk_id"],  # 하이라이트: 가장 최근 문서(10-Q)의 그 행
+                "page": now["page"], "chunk_id": now["chunk_id"],  # highlight: that row in the latest document (the 10-Q)
                 "sources": [_ref(year_total), _ref(now), _ref(before)],
                 "note": EPS_NOTE if item.startswith("eps_") else None,
             })
@@ -101,7 +101,7 @@ NOT_FOR_TTM = {"revenue_growth": "needs the prior-year TTM (the 10-Q from a year
 
 
 def ttm_metrics(ttm: dict) -> dict[str, Metric]:
-    """TTM 숫자로 지표. 성장률은 1년 전 TTM이 없으면 계산하지 않는다 (같은 기간끼리 비교해야 한다)."""
+    """Metrics from TTM numbers. Growth rates are not computed without a TTM from a year earlier (only like periods are compared)."""
     metrics = company_metrics(ttm["facts"], ttm["doc"], ttm["doc"]["fiscal_year"])
     for name, why in NOT_FOR_TTM.items():
         if name in metrics:

@@ -1,4 +1,4 @@
-"""quote와 청크 비교용 정규화: 평가와 검증이 같은 규칙을 쓴다 (decision 028)."""
+"""Normalization for comparing quotes and chunks: the eval and validation use the same rules (decision 028)."""
 from textnorm import norm
 
 

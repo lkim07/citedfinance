@@ -1,9 +1,9 @@
-"""Alphabet 10-Q (베타 피드백 2차, 2026-12): 'numbers need review: 3 checks failed'.
+"""Alphabet 10-Q (beta feedback round 2, 2026-12): 'numbers need review: 3 checks failed'.
 
-원인 세 가지를 표 하나로 확인한다.
-- 처음 보는 표현: 복수형 Revenues / Cost of revenues, Sales and marketing, '... (Note 12)'이 붙은 EPS 줄
-- 주식 수가 손익계산서에 없다 (Note 12에만 있다): 빠진 항목이 아니라 그 회사의 표 모양이다
-- 'Three Months Ended March 31,'이 첫 열에만 적힌 머리: 두 번째 열(2026)이 1년치로 읽혔다
+Checks the three causes with one table.
+- New wording: plural Revenues / Cost of revenues, Sales and marketing, EPS lines with '... (Note 12)'
+- Share counts are not on the income statement (only in Note 12): not missing items but that company's table shape
+- A header with 'Three Months Ended March 31,' written only in the first column: the second column (2026) was read as a full year
 """
 
 import extract as x
@@ -50,7 +50,7 @@ def test_labels_and_checks():
     assert got[("general_admin", 2026)] == 4291
     assert got[("eps_diluted", 2026)] == 5.11
     assert not conflicts
-    assert list(unknown) == ["Costs and expenses: Total costs and expenses"]  # 매출원가 포함 합계: 키 없음
+    assert list(unknown) == ["Costs and expenses: Total costs and expenses"]  # total including cost of revenues: no key
     assert x.check_income_statement(found) == []
 
 

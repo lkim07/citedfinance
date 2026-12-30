@@ -16,9 +16,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import date
 
 SCALE = {"USD_millions": 1e6, "USD_thousands": 1e3, "USD_billions": 1e9}
-OFFSET_WARN_MONTHS = 3  # 회계연도 끝이 이보다 많이 어긋나면 비교에 경고를 붙인다
+OFFSET_WARN_MONTHS = 3  # fiscal year ends further apart than this add a warning to comparisons
 
-# 이름, 단위, 설명. 화면과 에이전트가 같은 정의를 본다
+# Name, unit, description. The screen and the agent see the same definitions
 DEFINITIONS = {
     "revenue": ("USD", "Revenue (net sales) for the fiscal year"),
     "revenue_growth": ("percent", "Revenue change vs the prior fiscal year, same report"),
@@ -42,19 +42,19 @@ DEFINITIONS = {
 @dataclass
 class Metric:
     name: str
-    value: float | None  # None이면 reason에 이유
-    unit: str  # 'USD'(실제 달러), 'percent', 'USD_per_share'
+    value: float | None  # None means the reason is in reason
+    unit: str  # 'USD' (actual dollars), 'percent', 'USD_per_share'
     company_id: str
     doc_id: str
     fiscal_year: int
     period_end: str | None
-    inputs: list[dict] = field(default_factory=list)  # 계산에 쓴 재무제표 숫자 (청크 id 포함)
+    inputs: list[dict] = field(default_factory=list)  # statement numbers used in the calculation (with chunk ids)
     reason: str | None = None  # 'not_reported' | 'missing' | 'not_meaningful'
-    note: str | None = None  # 정의가 회사마다 다를 때 (예: 매출총이익 줄이 없어 매출 - 매출원가로 계산)
+    note: str | None = None  # when the definition differs by company (e.g. no gross profit line, so revenue - cost of revenue)
 
 
 def to_usd(value: float, unit: str) -> float:
-    """재무제표 단위 -> 실제 달러. 비율과 주당 금액은 그대로."""
+    """Statement units -> actual dollars. Ratios and per-share amounts stay as is."""
     return value * SCALE.get(unit, 1)
 
 
@@ -73,7 +73,7 @@ class _Facts:
 
 
 def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> dict[str, Metric]:
-    """한 문서(10-K)의 숫자로 지표를 모두 계산한다. year를 안 주면 그 보고서의 최신 연도."""
+    """Compute every metric from one document's (10-K's) numbers. Without year, the report's latest year."""
     years = sorted({f["period"] for f in facts if f["statement"] == "income_statement"})
     if not years:
         return {}
@@ -99,7 +99,7 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
     if rev and gp:
         put("gross_margin", _pct(gp["value"], rev["value"]), [gp, rev])
     elif rev and cost:
-        # 매출총이익 줄이 없는 회사(정유사 등): 매출 - 보고된 매출원가. 원가에 무엇이 들었는지가 회사마다 다르다
+        # Companies without a gross profit line (refiners, etc.): revenue - reported cost of revenue. What the cost includes differs by company
         put("gross_margin", _pct(rev["value"] - cost["value"], rev["value"]), [rev, cost],
             note="computed as revenue minus reported cost of revenue; cost definitions differ by company")
     else:
@@ -108,8 +108,8 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
     op = fx.get("operating_income", year)
     put("operating_margin", rev and op and _pct(op["value"], rev["value"]), [op, rev])
 
-    # EBITDA: 10-K에 보고되지 않는 지표 (non-GAAP). 사용자가 자주 묻는다 (평가 t03): LLM이 검색으로 조합하게
-    # 두지 않고 코드가 계산한다. 감가상각은 현금흐름표 줄: 정유사처럼 원가 안에 나눠 적은 회사도 합계가 있다
+    # EBITDA: a metric not reported in the 10-K (non-GAAP). Users ask for it often (eval t03): instead of letting the LLM assemble it from search,
+    # code computes it. Depreciation is a cash flow statement line: companies that split it inside costs, like refiners, still have the total
     da = fx.get("depreciation_amortization", year, "cash_flow")
     note = "computed as operating income plus depreciation and amortization; not reported in the 10-K"
     ebitda = to_usd(op["value"], op["unit"]) + to_usd(da["value"], da["unit"]) if op and da else None
@@ -117,13 +117,13 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
     put("ebitda_margin", _pct(ebitda, R) if ebitda is not None and R else None, [op, da, rev],
         note=note if ebitda is not None else None)
 
-    # 주주 몫 순이익: 소수지분이 있는 회사는 attributable 줄을 쓴다 (Valero)
+    # Net income attributable to shareholders: companies with minority interests use the attributable line (Valero)
     ni = fx.get("net_income_attributable", year) or fx.get("net_income", year)
     put("net_margin", rev and ni and _pct(ni["value"], rev["value"]), [ni, rev])
 
     rd = fx.get("rd_e", year)
     if rd is None:
-        put("rd_intensity", None, [], reason="not_reported")  # 0으로 보지 않는다: 보고하지 않은 것
+        put("rd_intensity", None, [], reason="not_reported")  # not treated as 0: it was not reported
     else:
         put("rd_intensity", rev and _pct(rd["value"], rev["value"]), [rd, rev])
 
@@ -133,14 +133,14 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
     eps, eps0 = fx.get("eps_diluted", year), fx.get("eps_diluted", year - 1)
     put("eps_diluted", eps and eps["value"], [eps])
     if eps and eps0 and eps0["value"] <= 0:
-        put("eps_growth", None, [eps, eps0], reason="not_meaningful")  # 적자에서의 성장률은 뜻이 없다
+        put("eps_growth", None, [eps, eps0], reason="not_meaningful")  # growth from a loss is meaningless
     else:
         put("eps_growth", eps and eps0 and _pct(eps["value"] - eps0["value"], eps0["value"]), [eps, eps0])
 
     cfo = fx.get("operating_cash_flow", year, "cash_flow")
     capex = fx.get("capital_expenditures", year, "cash_flow")
     fcf = None
-    if cfo and capex:  # 현금흐름표에서 설비투자는 음수(괄호)다
+    if cfo and capex:  # on the cash flow statement capital expenditures are negative (parentheses)
         fcf = to_usd(cfo["value"], cfo["unit"]) - abs(to_usd(capex["value"], capex["unit"]))
         put("free_cash_flow", fcf, [cfo, capex])
     else:
@@ -164,7 +164,7 @@ def company_metrics(facts: list[dict], doc: dict, year: int | None = None) -> di
 
 def _fact_ref(f: dict) -> dict:
     ref = {k: f.get(k) for k in ("doc_id", "item", "label", "period", "months", "value", "unit", "page", "chunk_id")}
-    if f.get("sources"):  # TTM 숫자: 계산 재료 (10-K 1년치, 10-Q 올해 누적, 10-Q 작년 누적)
+    if f.get("sources"):  # a TTM number: its inputs (10-K full year, 10-Q this year-to-date, 10-Q last year-to-date)
         ref["sources"] = f["sources"]
     return ref
 
@@ -175,7 +175,7 @@ def months_between(a: str, b: str) -> int:
 
 
 def compare_periods(metric_sets: list[dict[str, Metric]]) -> dict:
-    """회사들의 기간이 얼마나 어긋나나. 3개월이 넘으면 경고 문구를 돌려준다 (에이전트가 답에 넣는다)."""
+    """How far apart the companies' periods are. Over 3 months returns a warning sentence (the agent puts it in the answer)."""
     ends = []
     for ms in metric_sets:
         m = next(iter(ms.values()), None)

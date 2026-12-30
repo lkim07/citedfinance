@@ -39,7 +39,7 @@ def _now(now: datetime | None) -> datetime:
 
 
 def window(kind: str, now: datetime | None = None) -> tuple[datetime, datetime]:
-    """(시작, 다음 시작). day: 오늘 0시 UTC부터. month: 이번 달 1일 0시 UTC부터."""
+    """(start, next start). day: from 00:00 UTC today. month: from 00:00 UTC on the 1st of this month."""
     t = _now(now)
     if KINDS[kind]["window"] == "day":
         start = t.replace(hour=0, minute=0, second=0)
@@ -61,7 +61,7 @@ def limit_for(user: dict, kind: str) -> int | None:
 
 
 def status(conn, user: dict, now: datetime | None = None) -> dict:
-    """화면용: {question: {used, limit, resets_at}, upload: {...}}. limit None = 무제한."""
+    """For the screen: {question: {used, limit, resets_at}, upload: {...}}. limit None = unlimited."""
     out = {}
     for kind in KINDS:
         _, nxt = window(kind, now)
@@ -71,7 +71,7 @@ def status(conn, user: dict, now: datetime | None = None) -> dict:
 
 
 def check(conn, user: dict, kind: str, now: datetime | None = None) -> None:
-    """한도에 닿았으면 QuotaExceeded. 일을 시작하기 전에 부른다 (돈이 나가기 전에)."""
+    """QuotaExceeded when the limit is reached. Called before the work starts (before money is spent)."""
     limit = limit_for(user, kind)
     if limit is None:
         return
@@ -81,7 +81,7 @@ def check(conn, user: dict, kind: str, now: datetime | None = None) -> None:
 
 
 def record(conn, user_id: int, kind: str, now: datetime | None = None) -> None:
-    """일이 끝난 뒤에 부른다 (답이 나왔을 때, 업로드를 받았을 때)."""
+    """Called after the work is done (an answer came back, an upload was received)."""
     with conn:
         conn.execute("INSERT INTO usage_events (user_id, kind, created_at) VALUES (?, ?, ?)",
                      (user_id, kind, _now(now).isoformat()))

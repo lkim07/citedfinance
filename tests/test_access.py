@@ -45,8 +45,8 @@ class FakeWorker:
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(store, "DB_PATH", tmp_path / "app.db")
     with closing(store.connect()) as c:
-        store.add_company(c, "u1-acme", "Acme", owner_id=ALICE["id"])  # Alice의 비공개 폴더
-        store.add_company(c, "vlo", "Valero")  # 공유 샘플
+        store.add_company(c, "u1-acme", "Acme", owner_id=ALICE["id"])  # Alice's private folder
+        store.add_company(c, "vlo", "Valero")  # shared sample
         for d in REGISTRY:
             store.add_document(c, {**d, "sha256": d["doc_id"][:8].ljust(64, "0")}, status="ready")
     main.STATE["deps"] = Deps(embedder=None, milvus=None, llm=None, model="m", router_model="m",
@@ -74,14 +74,14 @@ def folder_ids(client):
 
 def test_owner_sees_and_changes_their_folder(client):
     as_user(client, ALICE)
-    assert folder_ids(client) == ["u1-acme"]  # 샘플 원본(vlo)은 목록에 없다: 사용자는 복사본을 받는다 (decision 060)
+    assert folder_ids(client) == ["u1-acme"]  # the sample original (vlo) is not listed: users get copies (decision 060)
     assert client.get("/companies/u1-acme/documents").status_code == 200
     assert client.patch("/companies/u1-acme", json={"name": "Acme Corp"}).status_code == 200
     assert client.post("/ask", json={"question": "Why?", "company_id": "u1-acme"}).status_code == 200
 
 
 def test_other_users_get_404_everywhere(client):
-    """Bob은 Alice의 폴더가 있는지조차 알 수 없다: 보기, 바꾸기, 질문, 비교, 피드백, 옮기기 모두 404 (비교는 400)."""
+    """Bob cannot even tell that Alice's folder exists: view, change, ask, compare, feedback and move all give 404 (compare gives 400)."""
     as_user(client, BOB)
     assert folder_ids(client) == []
     doc = "u1-acme-10k-fy2025"
@@ -102,7 +102,7 @@ def test_other_users_get_404_everywhere(client):
     assert {k: r.status_code for k, r in checks.items()} == {k: 404 for k in checks}
     assert "u1-acme" not in client.get("/docs/list").text
     with closing(store.connect()) as c:
-        assert store.get_company(c, "u1-acme")["name"] == "Acme"  # 아무것도 바뀌지 않았다
+        assert store.get_company(c, "u1-acme")["name"] == "Acme"  # nothing changed
         assert store.get_document(c, doc)["status"] == "ready"
 
 
@@ -115,7 +115,7 @@ def test_compare_refuses_companies_the_user_cannot_see(client):
 
 def test_shared_samples_are_read_only_for_users(client):
     as_user(client, BOB)
-    assert "vlo" not in folder_ids(client)  # 목록에는 없다 (복사본을 본다). 읽기는 된다, 바꾸기는 안 된다
+    assert "vlo" not in folder_ids(client)  # not listed (users see copies). Reading works, changing does not
     assert client.get("/companies/vlo/documents").status_code == 200
     assert client.post("/ask", json={"question": "Why?", "company_id": "vlo"}).status_code == 200
     assert client.patch("/companies/vlo", json={"name": "Mine"}).status_code == 403
@@ -126,30 +126,30 @@ def test_shared_samples_are_read_only_for_users(client):
 
 def test_only_the_admin_shares_and_unshares(client):
     as_user(client, ALICE)
-    assert client.post("/companies/u1-acme/share", json={"shared": True}).status_code == 403  # 사용자는 못 한다
+    assert client.post("/companies/u1-acme/share", json={"shared": True}).status_code == 403  # users cannot
 
     as_user(client, ADMIN)
-    assert client.get("/companies/u1-acme/documents").status_code == 404  # 관리자도 남의 비공개 폴더는 못 본다
+    assert client.get("/companies/u1-acme/documents").status_code == 404  # even admins cannot see someone else's private folder
     mine = client.post("/companies", json={"company_id": "mpc", "name": "Marathon"}).json()["company_id"]
     assert mine == "u9-mpc"
     shared = client.post(f"/companies/{mine}/share", json={"shared": True}).json()
-    assert shared["shared"] is True and shared["read_only"] is False  # 관리자는 공유 샘플도 바꿀 수 있다
+    assert shared["shared"] is True and shared["read_only"] is False  # admins can change shared samples too
 
     as_user(client, BOB)
-    assert "u9-mpc" not in folder_ids(client)  # 공유 = 샘플 원본: 사용자에게는 복사본으로 간다
-    assert client.get("/companies/u9-mpc/documents").status_code == 200  # 읽을 수는 있다
+    assert "u9-mpc" not in folder_ids(client)  # shared = sample original: users get it as a copy
+    assert client.get("/companies/u9-mpc/documents").status_code == 200  # it can be read
     assert client.patch("/companies/u9-mpc", json={"name": "Mine"}).status_code == 403
 
     as_user(client, ADMIN)
     assert client.post("/companies/u9-mpc/share", json={"shared": False}).json()["shared"] is False
     as_user(client, BOB)
-    assert client.get("/companies/u9-mpc/documents").status_code == 404  # 다시 관리자의 비공개 폴더
+    assert client.get("/companies/u9-mpc/documents").status_code == 404  # the admin's private folder again
 
 
 def test_everything_needs_a_session(client):
-    main.app.dependency_overrides.clear()  # 가짜 사용자를 빼면 진짜 쿠키 검사: 쿠키가 없다
+    main.app.dependency_overrides.clear()  # without the fake user, the real cookie check: there is no cookie
     for method, path in [("get", "/companies"), ("get", "/docs/list"), ("get", "/answers?kind=ask"),
                          ("post", "/ask"), ("post", "/compare/stream"), ("get", "/docs/vlo-10k-fy2025/pdf")]:
         r = getattr(client, method)(path, **({"json": {}} if method == "post" else {}))
         assert r.status_code == 401, (method, path, r.status_code)
-    assert client.get("/health").status_code == 200  # 서버 상태는 로그인 없이
+    assert client.get("/health").status_code == 200  # server status without sign-in

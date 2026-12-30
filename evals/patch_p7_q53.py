@@ -1,9 +1,9 @@
-"""일회성 스크립트: q53, q57의 Summary Compensation Table 대안 quote를 청크 표기에 맞춘다.
+"""One-off script: align the Summary Compensation Table alternative quotes of q53 and q57 with the chunk text.
 
-처음 쓴 "29,649,352 27,799,212"는 PDF 텍스트(열 순서)에서는 붙어 있지만,
-LlamaParse 청크에서는 2025 행과 2024 행으로 나뉘어 있어서 평가가 영원히 찾지 못한다.
-8자리 금액은 문서 안에서 하나의 사실만 가리키므로 숫자만 quote로 쓴다.
-실행 후 validate.py --check-quotes --check-chunks로 확인하고 이 파일은 지운다.
+The first version, "29,649,352 27,799,212", is contiguous in the PDF text (column order),
+but LlamaParse chunks split it into the 2025 row and the 2024 row, so the eval would never find it.
+An 8-digit amount points to a single fact in the document, so only the numbers are used as the quote.
+After running, check with validate.py --check-quotes --check-chunks and delete this file.
 """
 import json
 from pathlib import Path

@@ -24,23 +24,23 @@ import time
 
 STEPS = ("parsing", "chunking", "indexing", "extracting")
 NUMBERS = "numbers need review: "
-# 다시 처리할 때 남기는 경고: 업로드 때 표지를 보고 붙인 것만 (uploads.MISMATCH).
-# 나머지(숫자 검토, 시작 때 복구 안내)는 이번 처리 결과로 새로 정한다
+# Warnings kept when reprocessing: only those added from the cover at upload time (uploads.MISMATCH).
+# The rest (number review, recovery notes at startup) are decided fresh from this run
 KEEP_WARNINGS = ("company mismatch: ",)
 
 
 class NumbersNeedReview(Exception):
-    """숫자 추출 단계의 경고: 문서는 ready로 두고, 대시보드에 '숫자 검토 필요'를 띄운다."""
+    """A warning from number extraction: the document stays ready, and the dashboard shows 'numbers need review'."""
 
 
 def remove(conn, doc_id: str, remover: Callable[[dict], None] | None,
            on_removed: Callable[[str], None] | None = None) -> str:
-    """지우기가 요청된 문서: 만든 것을 지우고 목록에서 뺀다. 폴더도 지우기 중이고 비었으면 폴더까지."""
+    """A document whose deletion was requested: delete what it made and drop it from the list. If its folder is also being deleted and is now empty, the folder too."""
     doc = store.get_document(conn, doc_id)
     if doc is None:
         return "deleted"
     if remover:
-        remover(doc)  # 검색 청크와 숫자 먼저, 목록은 마지막에: 반대 순서면 유령 청크가 남는다
+        remover(doc)  # search chunks and numbers first, the list last: the reverse order leaves ghost chunks
     store.delete_document(conn, doc_id)
     company = store.get_company(conn, doc["company_id"])
     if company and company.get("deleting") and not store.list_documents(conn, company_id=doc["company_id"], status=None):
@@ -53,22 +53,22 @@ def remove(conn, doc_id: str, remover: Callable[[dict], None] | None,
 def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.connect,
         on_ready: Callable[[str], None] | None = None, remover: Callable[[dict], None] | None = None,
         on_removed: Callable[[str], None] | None = None) -> str:
-    """문서 하나를 처음부터 끝까지 처리한다 (지우기가 요청됐으면 그 자리에서 멈추고 지운다). 마지막 상태를 돌려준다."""
+    """Process one document from start to end (stopping and deleting on the spot if deletion was requested). Returns the final status."""
     conn = connect()
     step = "start"
     try:
         doc = store.get_document(conn, doc_id)
         if doc is None:
-            return "missing"  # 대기열에 있는 동안 지워졌다
+            return "missing"  # deleted while waiting in the queue
         if doc["status"] == "deleting":
             return remove(conn, doc_id, remover, on_removed)
-        # 업로드 때 붙은 경고(폴더와 표지의 회사가 다름)만 남긴다. 숫자 경고나 '시작 때 다시 처리' 안내는
-        # 지난번 일이라 이번 처리가 끝나면 맞지 않는다
+        # Keep only warnings added at upload (folder and cover company differ). Number warnings or 'reprocessed at startup' notes
+        # belong to the last run and are no longer true once this run finishes
         warnings = [w for w in (doc.get("warning") or "").split("; ") if w.startswith(KEEP_WARNINGS)]
         for step in STEPS:
             if not store.advance(conn, doc_id, step, warning="; ".join(warnings) or None):
-                return remove(conn, doc_id, remover, on_removed)  # 처리 중에 취소됐다: 이 단계 앞에서 멈춘다
-            doc = store.get_document(conn, doc_id)  # 사용자가 메타데이터를 고쳤을 수 있다: 매번 새로 읽는다
+                return remove(conn, doc_id, remover, on_removed)  # cancelled during processing: stop before this step
+            doc = store.get_document(conn, doc_id)  # the user may have corrected metadata: re-read every time
             
             started = time.perf_counter()
             try:
@@ -82,7 +82,7 @@ def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.con
         if not store.advance(conn, doc_id, "ready", warning="; ".join(warnings) or None):
             return remove(conn, doc_id, remover, on_removed)
         if old := doc.get("replaces"):
-            # 옮기기: 새 폴더에서 처리가 끝났으니 이제 옛 문서를 지운다. 그 전까지 옛 문서는 그대로 쓸 수 있다
+            # Move: processing in the new folder is done, so delete the old document now. Until then the old one stays usable
             if store.get_document(conn, old):
                 store.mark_deleting(conn, old)
                 remove(conn, old, remover, on_removed)
@@ -90,10 +90,10 @@ def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.con
         if on_ready:
             on_ready(doc_id)
         return "ready"
-    except Exception as e:  # noqa: BLE001 - 어떤 오류든 failed와 이유로 남긴다. 서버는 계속 돈다
+    except Exception as e:  # noqa: BLE001 - any error is recorded as failed with a reason. The server keeps running
         traceback.print_exc()
         if not store.advance(conn, doc_id, "failed", error=f"{step}: {type(e).__name__}: {e}"[:500]):
-            try:  # 실패한 단계가 지우기 요청과 겹쳤다: 그래도 지운다
+            try:  # the failed step overlapped a delete request: delete anyway
                 return remove(conn, doc_id, remover, on_removed)
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
@@ -103,10 +103,10 @@ def run(doc_id: str, steps: dict[str, Callable[[dict], None]], connect=store.con
 
 
 class Worker:
-    """한 번에 문서 하나씩 처리하는 백그라운드 스레드.
+    """A background thread that processes one document at a time.
 
-    하나씩인 이유: 임베딩 모델과 Milvus Lite를 여러 스레드가 동시에 쓰지 않게 하려고. 업로드가 몰리면
-    대기열에서 기다린다(상태는 uploaded). 나중에 AWS에서는 이 자리에 별도 워커 서버와 큐가 들어간다.
+    Why one at a time: so several threads never use the embedding model and Milvus Lite at once. When uploads pile up
+    they wait in the queue (status uploaded). Later on AWS, a separate worker server and a queue take this place.
     """
 
     def __init__(self, steps: dict, connect=store.connect, on_ready=None, remover=None, on_removed=None):
@@ -116,7 +116,7 @@ class Worker:
         self.thread = threading.Thread(target=self._loop, daemon=True, name="upload-worker")
 
     def start(self) -> list[str]:
-        """서버가 켜질 때: 끝나지 않은 문서(고아 작업)를 다시 대기열에 넣고 스레드를 시작한다."""
+        """At server start: put unfinished documents (orphaned jobs) back in the queue and start the thread."""
         conn = self.connect()
         try:
             orphans = store.unfinished(conn)
@@ -140,12 +140,12 @@ class Worker:
             self.jobs.task_done()
 
 
-# --- 실제 단계 (무거운 라이브러리는 여기서만 import한다) ---------------------------------
+# --- The real steps (heavy libraries are imported only here) ---------------------------------
 
 def remove_outputs(doc: dict, milvus, collection: str, parser: str = "llamaparse") -> None:
-    """문서를 지울 때: 이 문서가 만든 것을 모두 지운다 (검색 청크, 숫자, 파싱·청크 파일, 올린 PDF).
+    """When deleting a document: delete everything it made (search chunks, numbers, parse and chunk files, the uploaded PDF).
 
-    LlamaParse 캐시(sha256)는 남긴다: 같은 파일을 다시 올리면 비용 없이 처리된다.
+    The LlamaParse cache (sha256) stays: uploading the same file again is processed at no cost.
     """
     import extract
     import storage
@@ -156,18 +156,18 @@ def remove_outputs(doc: dict, milvus, collection: str, parser: str = "llamaparse
     extract.replace_facts(doc["doc_id"], [])
     for folder in (DATA / "parsed" / doc["doc_id"], DATA / "chunks" / doc["doc_id"]):
         shutil.rmtree(folder, ignore_errors=True)
-    if doc["file"].startswith("uploads/"):  # 기본 제공 문서(sources.json)의 PDF는 지우지 않는다
+    if doc["file"].startswith("uploads/"):  # PDFs of built-in documents (sources.json) are never deleted
         conn = store.connect()
         try:
-            shared = store.file_in_use(conn, doc["file"], doc["doc_id"])  # 샘플 복사본과 원본은 PDF를 같이 쓴다
+            shared = store.file_in_use(conn, doc["file"], doc["doc_id"])  # sample copies share the original's PDF
         finally:
             conn.close()
         if not shared:
-            storage.delete(doc["file"])  # 지우지 못해도(Windows의 열린 파일) 지우기 전체를 실패시키지 않는다
+            storage.delete(doc["file"])  # failing to delete (an open file on Windows) does not fail the whole delete
 
 
 def find_exhibits(doc: dict, connect=store.connect) -> int | None:
-    """첨부 서류 시작 쪽을 찾아 레지스트리에 적는다. 청킹이 이 값으로 본문/첨부를 나눈다 (decision 014)."""
+    """Find the page where exhibits start and record it in the registry. Chunking splits body/exhibits with it (decision 014)."""
     import pymupdf
 
     from detect import exhibit_start_page
@@ -193,23 +193,23 @@ def real_steps(embedder, milvus, collection: str, parser: str = "llamaparse", ll
 
     import extract
     mapper = None
-    if llm is not None:  # 처음 보는 라벨은 LLM에게 묻는다 (검산을 통과해야 받아들인다)
+    if llm is not None:  # labels never seen before are asked of the LLM (accepted only if the arithmetic checks pass)
         from label_map import llm_mapper
         mapper = llm_mapper(llm, model)
 
     def parsing(doc: dict) -> None:
-        if doc.get("exhibit_start_page") is None:  # 업로드한 문서: 첨부 서류가 어디서 시작하는지 찾는다
+        if doc.get("exhibit_start_page") is None:  # an uploaded document: find where its exhibits start
             find_exhibits(doc)
         out = parsed_dir(doc, parser)
         out.mkdir(parents=True, exist_ok=True)
-        cache = DATA / "cache" / parser / f"{doc['sha256']}.json"  # 내용이 같으면 어느 폴더든 한 번만 낸다
+        cache = DATA / "cache" / parser / f"{doc['sha256']}.json"  # same content is paid for once, whatever the folder
         if cache.exists():
             shutil.copyfile(cache, out / "raw.json")
         else:
-            fetch(doc, None)  # 유료 단계
+            fetch(doc, None)  # the paid step
             cache.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(out / "raw.json", cache)
-        for old in out.glob("page_*.json"):  # 다시 처리할 때 예전 페이지가 섞이지 않게
+        for old in out.glob("page_*.json"):  # so old pages do not mix in when reprocessing
             old.unlink()
         convert(doc)
 
@@ -219,7 +219,7 @@ def real_steps(embedder, milvus, collection: str, parser: str = "llamaparse", ll
     def indexing(doc: dict) -> None:
         from registry import chunks_path
         chunks = extract.load_chunks(chunks_path(doc, parser))
-        conn = store.connect()  # 이 스레드의 연결: 진행률만 쓴다
+        conn = store.connect()  # this thread's connection: writes progress only
         try:
             def progress(done: int, total: int) -> None:
                 store.set_progress(conn, doc["doc_id"], done, total)
@@ -230,17 +230,17 @@ def real_steps(embedder, milvus, collection: str, parser: str = "llamaparse", ll
 
     def extracting(doc: dict) -> None:
         if doc["doc_type"] not in ("10-K", "10-Q"):
-            return  # 프록시(DEF 14A)에는 재무제표가 없다: 숫자 없이 질문만 (대시보드는 10-K만)
+            return  # a proxy (DEF 14A) has no financial statements: questions only, no numbers (the dashboard is 10-K only)
         from registry import chunks_path
         chunks = extract.load_chunks(chunks_path(doc, parser))
-        # fiscal_year: 10-Q 머리의 연도(달력)를 회계연도로 맞춘다 (Lam의 2026년 9월 분기 = FY2027)
+        # fiscal_year: align the (calendar) year in the 10-Q header with the fiscal year (Lam's September 2026 quarter = FY2027)
         facts, errors, gaps = extract.extract_document(doc["doc_id"], chunks, mapper, fiscal_year=doc["fiscal_year"])
         if errors:
-            # 검산이 틀린 숫자는 저장하지 않는다: 대시보드가 틀린 워터폴을 그리는 것보다 경고가 낫다
+            # Numbers that fail the arithmetic check are not stored: a warning beats the dashboard drawing a wrong waterfall
             extract.replace_facts(doc["doc_id"], [])
             raise NumbersNeedReview(f"{len(errors)} check(s) failed, e.g. {errors[0]}")
         extract.replace_facts(doc["doc_id"], facts)
-        if gaps:  # 있는 숫자는 맞으니 저장하고, 빠진 것을 알린다 (조용한 누락을 경고로 바꾼다)
+        if gaps:  # the numbers present are right, so store them and report what is missing (a silent gap becomes a warning)
             raise NumbersNeedReview("; ".join(gaps))
 
     return {"parsing": parsing, "chunking": chunking, "indexing": indexing, "extracting": extracting}

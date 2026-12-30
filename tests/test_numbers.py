@@ -1,4 +1,4 @@
-"""숫자 추출과 검산 테스트. PDF 없이 돈다 (CI용): 실제 p47 청크 텍스트를 그대로 붙여 넣었다."""
+"""Number extraction and check tests. Runs without PDFs (for CI): the real p47 chunk text is pasted in as is."""
 import pytest
 from extract import check_income_statement, extract_income_statement, parse_number, parse_table
 
@@ -43,9 +43,9 @@ def test_parse_table_reads_years_and_sections():
     lookup = {(r["label"], r["period"]): r["value"] for r in rows}
     assert lookup[("Net revenue", 2025)] == 28368
     assert lookup[("Operating expenses: Restructuring charges", 2024)] == 0
-    # 섹션이 Total에서 닫혀야 한다
+    # The section must close at Total
     assert ("Income from operations", 2025) in lookup
-    # Basic이 두 번 나오지만 섹션으로 구분된다
+    # Basic appears twice but sections tell them apart
     assert lookup[("Earnings per share: Basic", 2025)] == 8.71
     assert lookup[("Weighted average number of shares: Basic", 2025)] == 804
 
@@ -65,7 +65,7 @@ def test_checks_catch_a_wrong_number():
     facts = extract_income_statement([CHUNK], "amat-10k-fy2025")
     for f in facts:
         if f["item"] == "tax_provision" and f["period"] == 2025:
-            f["value"] = 2237  # 자릿수 바뀜
+            f["value"] = 2237  # transposed digits
     errors = check_income_statement(facts)
     assert len(errors) == 1 and "net_income" in errors[0]
 

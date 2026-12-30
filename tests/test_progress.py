@@ -1,4 +1,4 @@
-"""인덱싱 진행률 (decision 063): 단계 안에서 '청크 120/505'를 화면에 보여 준다. Milvus, 모델 없이."""
+"""Indexing progress (decision 063): shows 'chunk 120/505' within a step on screen. No Milvus or model."""
 
 import sys
 from pathlib import Path
@@ -13,7 +13,7 @@ import store  # noqa: E402
 
 
 class FakeModel:
-    """텍스트 길이를 벡터 첫 칸에 넣는다: 결과가 원래 순서로 돌아왔는지 확인할 수 있다."""
+    """Put the text length in the vector's first cell, so we can check results came back in the original order."""
 
     def __init__(self):
         self.calls = []
@@ -38,7 +38,7 @@ def test_progress_is_stored_and_cleared_by_the_next_step(conn):
     store.set_progress(conn, "lrcx-10k-fy2025", 120, 505)
     doc = store.get_document(conn, "lrcx-10k-fy2025")
     assert (doc["progress_done"], doc["progress_total"]) == (120, 505)
-    store.advance(conn, "lrcx-10k-fy2025", "extracting")  # 지난 단계의 진행률은 맞지 않는다
+    store.advance(conn, "lrcx-10k-fy2025", "extracting")  # the last step's progress no longer applies
     doc = store.get_document(conn, "lrcx-10k-fy2025")
     assert (doc["progress_done"], doc["progress_total"]) == (None, None)
 
@@ -50,15 +50,15 @@ def test_progress_does_not_touch_a_document_being_deleted(conn):
 
 
 def test_slices_report_progress_and_keep_the_original_order():
-    pytest.importorskip("pymilvus")  # index.py가 pymilvus를 import한다
+    pytest.importorskip("pymilvus")  # index.py imports pymilvus
     from index import encode_with_progress
 
     texts = ["x" * n for n in [5, 300, 1, 42, 7, 120, 9]]
     seen, model = [], FakeModel()
     vecs = encode_with_progress(model, texts, lambda done, total: seen.append((done, total)), every=3)
-    assert [v[0] for v in vecs] == [5, 300, 1, 42, 7, 120, 9]  # 원래 순서
+    assert [v[0] for v in vecs] == [5, 300, 1, 42, 7, 120, 9]  # original order
     assert seen == [(3, 7), (6, 7), (7, 7)]
-    assert model.calls[0] == [300, 120, 42]  # 전체를 길이순으로 정렬한 뒤 조각낸다: 긴 것끼리 묶인다
+    assert model.calls[0] == [300, 120, 42]  # sort everything by length, then slice: long ones batch together
 
 
 def test_no_chunks_no_crash():

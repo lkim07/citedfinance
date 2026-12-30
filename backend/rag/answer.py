@@ -3,7 +3,7 @@
 Usage:
     uv run --project backend --env-file .env python backend/rag/answer.py "Why did net income decrease?"
     ... --k 5 --collection docs_v3 --doc amat-10k-fy2025
-    ... --k 10 --route rule --decompose      # 라우터 + 브리지 분해 (decision 021, 023, 024)
+    ... --k 10 --route rule --decompose      # router + bridge decomposition (decisions 021, 023, 024)
 
 .env needs OPENAI_API_KEY and OPENAI_MODEL.
 """
@@ -26,15 +26,15 @@ from router import load_docs
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ingest"))
 from embedder import load_embedder  # noqa: E402
-from paths import MILVUS_URI as DB_PATH  # noqa: E402 - index.py와 같은 파일 (Phase 11-2)
+from paths import MILVUS_URI as DB_PATH  # noqa: E402 - same file as index.py (Phase 11-2)
 EMBED_MODEL = "BAAI/bge-small-en-v1.5"
-# 답 하나의 출력 토큰 상한: 지시를 무시하고 긴 글을 쓰게 하는 질문의 비용을 막는다. 추론 모델은 생각하는 토큰도
-# 여기에 들어가므로 넉넉히 둔다 (정상 답은 이보다 훨씬 작다). 넘으면 답이 잘리고 no_evidence로 처리한다
+# Output token cap per answer: limits the cost of questions that try to make it ignore instructions and write at length. Reasoning models count thinking tokens
+# here too, so it is generous (normal answers are far smaller). Past it, the answer is cut off and treated as no_evidence
 MAX_OUTPUT_TOKENS = int(os.environ.get("ANSWER_MAX_OUTPUT_TOKENS", "12000"))
 FIELDS = ["text", "page", "heading", "locations", "doc_id", "doc_label"]
 
 
-# ---------- 1. 출력 형식: LLM이 반드시 이 모양으로 답하게 한다 ----------
+# ---------- 1. Output format: the LLM must answer in this shape ----------
 
 class Sentence(BaseModel):
     text: str = Field(description="One sentence of the answer.")
@@ -82,7 +82,7 @@ Rules:
 - Be concise: at most 6 sentences."""
 
 
-# ---------- 2. 검색 ----------
+# ---------- 2. Retrieval ----------
 
 def retrieve(question: str, collection: str, k: int, embedder, milvus, docs: list[str] | None = None,
              company: str | None = None) -> list[dict]:
@@ -101,9 +101,9 @@ def gather_context(question: str, collection: str, k: int, embedder, milvus, doc
                    decompose: bool = False, registry: list[dict] | None = None, coverage: float = 0.8,
                    driver_k: int = 3, keep_original: int = 4,
                    company: str | None = None) -> tuple[list[dict], dict | None]:
-    """LLM에 넘길 청크 k개 (+ 분해했다면 브리지 계산 결과 하나).
+    """The k chunks passed to the LLM (+ one bridge calculation result if decomposed).
 
-    분해 대상이 아니면 retrieve()와 같다. 분해 대상이면 decision 023의 자리 배정을 따른다.
+    Without decomposition it is the same as retrieve(). With it, slots are assigned per decision 023.
     """
     p = plan(question, registry or load_docs(), coverage) if decompose else None
     if not p:
@@ -122,10 +122,10 @@ def gather_context(question: str, collection: str, k: int, embedder, milvus, doc
 
 
 def missing_docs(milvus, collection: str, registry: list[dict]) -> list[str]:
-    """레지스트리에는 있는데 컬렉션에는 청크가 하나도 없는 문서.
+    """Documents in the registry with no chunks at all in the collection.
 
-    라우터가 그런 문서를 고르면 검색 결과가 0개가 되고, LLM은 "근거 없음"이라고 정직하게 답한다.
-    오류가 아니라 그럴듯한 답으로 보이기 때문에 미리 막는다 (Phase 7: docs_v2_2에는 프록시가 없었다).
+    If the router picks such a document, retrieval returns nothing and the LLM honestly answers "no evidence".
+    It looks like a plausible answer, not an error, so it is blocked up front (Phase 7: docs_v2_2 had no proxy).
     """
     missing = []
     for d in registry:
@@ -136,33 +136,33 @@ def missing_docs(milvus, collection: str, registry: list[dict]) -> list[str]:
 
 
 def build_context(chunks: list[dict]) -> str:
-    """청크마다 ID와 출처를 머리에 붙인다. LLM은 이 ID로 인용한다."""
+    """Prefix each chunk with its ID and source. The LLM cites by this ID."""
     parts = [f"[{c['chunk_id']}] ({c['doc_label']}, page {c['page']}, {c['heading']})\n{c['text']}" for c in chunks]
     return "\n\n---\n\n".join(parts)
 
 
-# ---------- 3. 생성 ----------
+# ---------- 3. Generation ----------
 
 def generate(question: str, chunks: list[dict], llm: OpenAI, model: str) -> Answer:
     response = llm.responses.parse(
         model=model,
         instructions=INSTRUCTIONS,
         input=f"Context:\n\n{build_context(chunks)}\n\nQuestion: {question}",
-        text_format=Answer,  # Pydantic 모델을 넘기면 SDK가 JSON 스키마로 바꿔 형식을 강제한다
+        text_format=Answer,  # given a Pydantic model, the SDK turns it into a JSON schema and enforces the format
         max_output_tokens=MAX_OUTPUT_TOKENS,
     )
-    if response.output_parsed is None:  # 출력 상한에 걸렸거나 모델이 형식을 지키지 못했다 (거절 등)
+    if response.output_parsed is None:  # hit the output cap, or the model did not follow the format (a refusal, etc.)
         return Answer(status="no_evidence", sentences=[],
                       missing="no answer could be produced for this question from the filings")
     return resolve_citations(response.output_parsed, chunks)
 
 
 def resolve_citations(answer: Answer, chunks: list[dict]) -> Answer:
-    """모델이 id 앞부분을 떼고 'c0010'만 적었을 때: 받은 청크 중 그걸로 끝나는 id가 딱 하나면 그 id로 고친다.
+    """When the model drops the front of the id and writes only 'c0010': if exactly one received chunk id ends with it, fix it to that id.
 
-    실제로 있었다 (Phase 10-6): 10-Q의 긴 id('vlo-10q-2026-09-30:c0010')를 모델이 줄여 적어서, 맞는 답의 인용이
-    전부 'unknown chunk'가 됐다. 하나로 정해질 때만 고친다: 두 문서에 같은 c0010이 있으면 그대로 두고
-    validate()가 문제로 알린다 (어느 문서인지 추측하지 않는다).
+    It really happened (Phase 10-6): the model shortened a 10-Q's long id ('vlo-10q-2026-09-30:c0010'), so every citation of a correct answer
+    became 'unknown chunk'. Fixed only when it resolves to one: if two documents have the same c0010, it stays and
+    validate() reports a problem (no guessing which document).
     """
     if answer is None:
         return answer
@@ -178,10 +178,10 @@ def resolve_citations(answer: Answer, chunks: list[dict]) -> Answer:
     return answer
 
 
-# ---------- 4. 검증: LLM을 믿지 않고 코드로 확인한다 ----------
+# ---------- 4. Validation: check with code instead of trusting the LLM ----------
 
 def validate(answer: Answer, chunks: list[dict]) -> list[str]:
-    """인용이 실제로 받은 청크를 가리키는지 확인한다. 문제 목록을 돌려준다."""
+    """Check that citations point to chunks actually received. Returns a list of problems."""
     known = {c["chunk_id"] for c in chunks}
     problems = []
     for i, s in enumerate(answer.sentences, start=1):
@@ -225,7 +225,7 @@ def main() -> None:
     embedder = load_embedder()  # EMBED_BACKEND (ingest/embedder.py)
     milvus = MilvusClient(DB_PATH)
     milvus.load_collection(args.collection)
-    llm = OpenAI()  # OPENAI_API_KEY 환경 변수를 읽는다
+    llm = OpenAI()  # reads the OPENAI_API_KEY environment variable
 
     registry = load_docs(args.company)
     if missing := missing_docs(milvus, args.collection, registry):

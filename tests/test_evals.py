@@ -1,4 +1,4 @@
-"""평가셋 도구 테스트: 형식 검사와 합치기."""
+"""Tests for the eval set tools: format checks and merging."""
 import json
 
 from merge_golden import read_rows
@@ -35,5 +35,5 @@ def test_bad_alternative_is_reported():
 def test_read_rows_splits_glued_lines(tmp_path):
     a, b = json.dumps({"id": "q10"}), json.dumps({"id": "q11"})
     path = tmp_path / "g.jsonl"
-    path.write_text(f"{a}{b}\n", encoding="utf-8")  # 줄바꿈이 빠져 두 객체가 한 줄에 붙은 경우
+    path.write_text(f"{a}{b}\n", encoding="utf-8")  # a missing newline left two objects stuck on one line
     assert [r["id"] for r in read_rows(path)] == ["q10", "q11"]
