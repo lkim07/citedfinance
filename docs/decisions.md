@@ -6,6 +6,33 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 067. Multi-year questions: route by year range, the newest report for each year (Phase 12-1)
+
+**Context.** Beta feedback round 4: a tester uploaded Broadcom 10-Ks and asked for the 2020-2025 net income
+CAGR; the answer had no FY2020. A failing test reproduced it before any fix: the router sent the question only
+to the FY2025 10-K, whose statements show 2023-2025. Three gaps: bare years ("2020") were ignored, so the
+question fell back to the latest report; a year was looked for only in its own and the next report, although
+statements of operations show three years (FY2020 is the third column of the FY2022 10-K, p52); and a range was
+read as its two end points.
+
+**Decision.** Ranges are read as ranges: "from 2020 to 2025", "FY2020-FY2025", "fiscal 2020 through 2025",
+"FY2020-25", "last six years" (bare years count only inside a range). For each year in the range, search the
+newest 10-K that shows it, assuming two shown years and using the third column only for a year no report shows
+otherwise. Single years keep the old rules.
+
+**Alternatives.** The fewest reports (each 10-K covers three years, so FY2022 + FY2025 cover 2020-2025): rejected
+after the regression check over all 194 eval questions. Eval q46 asks about a segment mix table in MD&A that shows
+only two years; with the three-year assumption it lost FY2023's numbers. The router cannot tell which table a
+question needs, so it assumes the narrower one. Newest report for each year, not oldest: later reports carry
+restated numbers (decision 023).
+
+**Consequences.** Real routes for the current eval documents (FY2024-25) do not change; with five years of 10-Ks
+only q46 changes, from three reports to the two holding its evidence. More documents per question means the 10
+retrieved chunks are spread thinner: the real fix for CAGR is a code metric over stored statement numbers (12-2),
+where the router does not matter. Tests: `tests/test_router.py` (range forms, two-year tables, missing years).
+
+---
+
 ## 066. Code comments and docstrings in English (Phase 12-0)
 
 **Context.** Comments, docstrings, test descriptions and CLI messages were written in Korean while the
