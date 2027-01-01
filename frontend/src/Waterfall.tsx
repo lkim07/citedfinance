@@ -103,6 +103,8 @@ const SHORT: Record<string, string> = {
   other_income_net: "Other income",
   tax_provision: "Income taxes",
   noncontrolling_interests: "Noncontrolling int.",
+  preferred_dividends: "Preferred div.",
+  discontinued_operations: "Discontinued ops",
 };
 
 function displayName(b: Bar): string {

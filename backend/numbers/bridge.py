@@ -32,14 +32,17 @@ NET_INCOME_BRIDGE = [
     (-1, "interest_expense"),
     (+1, "other_income_net"),
     (-1, "tax_provision"),
-    (-1, "noncontrolling_interests"),  # only when the target is 'net income attributable to the parent' (bridge_items below)
+    (+1, "discontinued_operations"),  # Broadcom FY2020 (1)
+    (-1, "noncontrolling_interests"),  # the two below only when the target is 'attributable to common stock' (bridge_items)
+    (-1, "preferred_dividends"),  # Broadcom until FY2022: paid before common stockholders
 ]
+ATTRIBUTABLE_ONLY = {"noncontrolling_interests", "preferred_dividends"}
 # Companies without a gross profit line (Valero): two bars, revenue and cost of revenue, instead of a gross profit bar
 NO_GROSS_PROFIT = [(+1, "net_revenue"), (-1, "cost_of_products_sold")]
 # 0 in a year without the row (or for a company without it). No bar if both years lack it.
 # Why it is safe to leave out: below, the sum of contributions is checked against the change in net income
 OPTIONAL = {"rd_e", "restructuring", "marketing_selling", "general_admin", "sg_a", "interest_expense",
-            "impairment", "depreciation_amortization", "other_operating_expenses", "noncontrolling_interests"}
+            "impairment", "depreciation_amortization", "other_operating_expenses", "discontinued_operations"} | ATTRIBUTABLE_ONLY
 
 
 def target_item(by_key: dict, year: int, prev: int) -> str:
@@ -54,7 +57,7 @@ def bridge_items(by_key: dict, year: int, prev: int) -> list[tuple[int, str]]:
     if not (("gross_profit", year) in by_key and ("gross_profit", prev) in by_key):
         items = NO_GROSS_PROFIT + items[1:]
     if target_item(by_key, year, prev) == "net_income":
-        items = [(s, i) for s, i in items if i != "noncontrolling_interests"]
+        items = [(s, i) for s, i in items if i not in ATTRIBUTABLE_ONLY]
     return items
 
 

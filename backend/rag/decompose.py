@@ -45,6 +45,8 @@ DRIVER_QUERIES = {
                                  "changes in property, plant and equipment",
     "other_operating_expenses": "Other operating expenses {dir} compared to the prior year",
     "noncontrolling_interests": "Net income attributable to noncontrolling interests {dir}",
+    "preferred_dividends": "Dividends on preferred stock {dir}",
+    "discontinued_operations": "Loss from discontinued operations {dir}",
     # The share count effect in the EPS bridge
     "shares_diluted": "Weighted average shares outstanding {dir} primarily due to repurchases of common stock "
                       "under the stock repurchase program",

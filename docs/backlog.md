@@ -38,12 +38,14 @@ docs/decisions.md when it is decided, and delete it here when it is done.
 ## Multi-year analysis (Phase 12, first; beta feedback round 4)
 - **Eval first:** add "Broadcom net income CAGR FY2020-FY2025" (answer from the FY2022 10-K p52, FY2020
   column $2,960M, and the FY2025 10-K p50, $23,126M; 5-year CAGR 50.9%) to the golden set before fixing, so the fix is measured and stays fixed (feedback 4.4).
+- ~~**Broadcom statements pass extraction**~~ Done (decision 068): full labels first, preferred dividends and
+  discontinued operations as items. Reprocess existing Broadcom documents on the server.
 - **CAGR as a code metric** (like EBITDA): (last / first)^(1 / years) - 1, each year's input with its page.
   The LLM never does the arithmetic.
 - ~~**Find why a year is missing** (Broadcom FY2020)~~ Found (decision 067): the router sent a 2020-2025
   question only to the FY2025 10-K (bare years were ignored, and a year was looked for only in its own and the
-  next report). FY2020 is the third column of the FY2022 10-K (p52, $2,960M). Fixed in the router; still to
-  decide in the CAGR metric: net income ($2,960M) vs attributable to common stock ($2,663M, preferred dividends).
+  next report). FY2020 is the third column of the FY2022 10-K (p52, $2,960M). Fixed in the router; decided for
+  the CAGR metric: common stock's share by default ($2,663M; 54.1% vs 50.9% on net income), with the line named.
 - **Multi-year table per company:** revenue, operating income, net income, EPS for every uploaded 10-K
   year, plus CAGR; each cell opens its source page. Ranked above the market overview: it is the core job.
 - **Annual reports with the 10-K inside** (Amazon Annual Report: shareholder letter first): look for the
