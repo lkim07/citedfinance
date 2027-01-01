@@ -91,6 +91,32 @@ INCOME_STATEMENT_ITEMS = {
     "General and administrative": "general_admin",
     "Basic net income per share": "eps_basic",  # the source says "... (Note 12)": clean_label strips the note number
     "Diluted net income per share": "eps_diluted",
+    # --- Broadcom (beta feedback round 4, 2026-12). Cost of revenue is split into four lines plus a total, and the first
+    # line is called "Cost of products sold": AMAT's name for its WHOLE cost of sales. Without its section it would take the
+    # total key (5,892 instead of 10,372). The full labels (with section) are matched first, so they are listed here
+    "Cost of revenue: Total cost of revenue": "cost_of_products_sold",
+    "Cost of revenue: Cost of products sold": "cost_component",
+    "Cost of revenue: Cost of subscriptions and services": "cost_component",
+    "Cost of revenue: Amortization of acquisition-related intangible assets": "cost_component",
+    "Cost of revenue: Restructuring charges": "cost_component",
+    "Amortization of acquisition-related intangible assets": "depreciation_amortization",
+    "Restructuring, impairment and disposal charges": "restructuring",
+    "Income from continuing operations before income taxes": "pretax_income",
+    "Provision for (benefit from) income taxes": "tax_provision",
+    "Loss from discontinued operations, net of income taxes": "discontinued_operations",
+    "Dividends on preferred stock": "preferred_dividends",
+    "Net income attributable to common stock": "net_income_attributable",
+    "Net income per share attributable to common stock: Basic": "eps_basic",
+    "Net income per share attributable to common stock: Diluted": "eps_diluted",
+    "Weighted-average shares used in per share calculations: Basic": "shares_basic",
+    "Weighted-average shares used in per share calculations: Diluted": "shares_diluted",
+    # Broadcom FY2023 on: renamed lines, and EPS split into continuing / discontinued / net per share (the last is EPS)
+    "Restructuring and other charges": "restructuring",
+    "Other income, net": "other_income_net",
+    "Basic income per share: Net income per share": "eps_basic",
+    "Diluted income per share: Net income per share": "eps_diluted",
+    "Basic income per share attributable to common stock: Net income per share": "eps_basic",  # FY2024 wording
+    "Diluted income per share attributable to common stock: Net income per share": "eps_diluted",
 }
 
 # A section label row ("Operating expenses:", "Cost of sales:") ends at that section's total row ("Total …").
@@ -155,8 +181,11 @@ CANONICAL = {
         "other_income_net": "Other income or expense, net (non-operating)",
         "pretax_income": "Income before income taxes",
         "tax_provision": "Income tax expense / provision for income taxes",
+        "discontinued_operations": "Income or loss from discontinued operations, net of tax (between continuing "
+                                   "operations and net income)",
         "net_income": "Net income of the whole consolidated group (before noncontrolling interests)",
         "noncontrolling_interests": "Net income attributable to noncontrolling interests (subtracted)",
+        "preferred_dividends": "Dividends on preferred stock (subtracted to reach net income attributable to common stock)",
         "net_income_attributable": "Net income attributable to the company's own stockholders",
         "eps_basic": "Basic earnings per share",
         "eps_diluted": "Diluted earnings per share (assuming dilution)",
@@ -186,6 +215,7 @@ KEY_HINTS = {
     "other_operating_expenses": r"other operating", "interest_expense": r"interest",
     "other_income_net": r"other income|other \(expense\)|other, net", "pretax_income": r"before (provision for )?income tax",
     "tax_provision": r"income tax", "noncontrolling_interests": r"noncontrolling|minority",
+    "preferred_dividends": r"preferred", "discontinued_operations": r"discontinued",
     "net_income_attributable": r"attributable to (?!noncontrolling)", "eps_basic": r"per (common )?share|earnings per",
     "eps_diluted": r"dilut", "shares_basic": r"shares", "shares_diluted": r"shares.*dilut|dilut.*shares",
     "operating_cash_flow": r"operating activities", "investing_cash_flow": r"investing activities",
@@ -610,11 +640,17 @@ def extract_cash_flow(chunks: list[dict], doc_id: str, items: dict[str, str] | N
 # No guessing from labels: in some years, as in 'Provision for (benefit from) income taxes', it really is negative (a benefit).
 # Storage rule: taxes and interest are positive when they are expenses (AMAT's convention). Noncontrolling interests are positive when that share is a profit
 SIGN_RULES = [
-    ("tax_provision", "net_income", [(1, "pretax_income"), (-1, "tax_provision")]),
+    ("tax_provision", "net_income", [(1, "pretax_income"), (-1, "tax_provision"), (1, "discontinued_operations")]),
     # Valero: 'Interest and debt expense' (556) -> 556
     ("interest_expense", "pretax_income", [(1, "operating_income"), (-1, "interest_expense"), (1, "other_income_net")]),
-    ("noncontrolling_interests", "net_income_attributable", [(1, "net_income"), (-1, "noncontrolling_interests")]),
+    ("noncontrolling_interests", "net_income_attributable",
+     [(1, "net_income"), (-1, "noncontrolling_interests"), (-1, "preferred_dividends")]),
+    # Broadcom writes preferred dividends in parentheses: stored positive (a deduction), like taxes and interest
+    ("preferred_dividends", "net_income_attributable",
+     [(1, "net_income"), (-1, "noncontrolling_interests"), (-1, "preferred_dividends")]),
 ]
+# Parts a company may simply not have: their absence does not stop the sign rule (treated as 0)
+SIGN_OPTIONAL = {"other_income_net", "discontinued_operations", "noncontrolling_interests", "preferred_dividends"}
 
 
 def normalize_signs(facts: list[dict], tolerance: float = 1.0) -> list[dict]:
@@ -622,8 +658,7 @@ def normalize_signs(facts: list[dict], tolerance: float = 1.0) -> list[dict]:
     for item, total, parts in SIGN_RULES:
         for period in {p for (i, p) in v if i == item}:
             needed = [total] + [i for _, i in parts if i != item]
-            optional = {"other_income_net"}
-            if any((i, period) not in v and i not in optional for i in needed):
+            if any((i, period) not in v and i not in SIGN_OPTIONAL for i in needed):
                 continue
 
             def val(i):
@@ -658,12 +693,14 @@ INCOME_STATEMENT_CHECKS = [
     # Comes straight down from revenue so companies without a gross profit line can be checked too. Holds for AMAT and Lam as well
     ("operating_income", [(1, "net_revenue"), (-1, "cost_of_products_sold")] + [(-1, i) for i in OPEX]),
     ("pretax_income", [(1, "operating_income"), (-1, "interest_expense"), (1, "other_income_net")]),
-    ("net_income", [(1, "pretax_income"), (-1, "tax_provision")]),
-    ("net_income_attributable", [(1, "net_income"), (-1, "noncontrolling_interests")]),
+    ("net_income", [(1, "pretax_income"), (-1, "tax_provision"), (1, "discontinued_operations")]),
+    # Common stock's share: minus noncontrolling interests (Valero) and preferred dividends (Broadcom until FY2022)
+    ("net_income_attributable", [(1, "net_income"), (-1, "noncontrolling_interests"), (-1, "preferred_dividends")]),
 ]
 # A year (or company) without it may have no row at all -> treated as 0.
 # Why 0 is safe: the total is checked too, so a missing row that should be there throws the total off and gets caught
-OPTIONAL = set(OPEX) | {"interest_expense", "restructuring_in_cost_of_goods_sold", "noncontrolling_interests"}
+OPTIONAL = set(OPEX) | {"interest_expense", "restructuring_in_cost_of_goods_sold", "noncontrolling_interests",
+                        "preferred_dividends", "discontinued_operations"}
 # This check is skipped when there are no component items (AMAT writes cost of sales on one line only)
 SKIP_IF_NO_PARTS = {"cost_of_products_sold"}
 # This check is skipped when the result line is missing (Valero has no gross profit or total operating expense line)

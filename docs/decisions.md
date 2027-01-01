@@ -6,6 +6,36 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 068. Broadcom statements: full labels first, preferred dividends and discontinued operations as items (Phase 12-2a)
+
+**Context.** Fixing the route (decision 067) is not enough if the statement numbers never get stored. Run through
+extraction, Broadcom's income statements failed three checks in every year. Its cost of revenue is four lines plus a
+total, and the first line is "Cost of products sold": the label AMAT uses for its whole cost of sales, in the trusted
+dictionary. Matched without its section, it took the total key (FY2020: 5,892 instead of 10,372). The LLM mapping could
+not repair it, because it is asked only about unknown labels; a wrong trusted label stays. Two more lines had no item:
+preferred dividends between net income and net income attributable to common stock (2,960 - 297 = 2,663), and a loss from
+discontinued operations between continuing operations and net income (FY2020 1, FY2024 273).
+
+**Decision.** Dictionary entries with the section ("Cost of revenue: Cost of products sold" -> a cost component), which are
+matched before the label without its section; the total line is the cost of sales. Two new items: `preferred_dividends`
+(label must contain "preferred"; stored positive, as a deduction) and `discontinued_operations` (label must contain
+"discontinued"). Checks: net income = pretax income - taxes + discontinued operations; common stock's share = net income -
+noncontrolling interests - preferred dividends. The bridge gets both as bars; the preferred dividend bar appears only when
+the bridge explains common stock's share. Plus Broadcom's renamed lines (FY2023-25) and its EPS layout, where the EPS is
+"Net income per share", not the continuing-operations line.
+
+**Alternatives.** Leave it to the LLM mapper (rejected: the wrong trusted label blocks it). Treat preferred dividends as
+noncontrolling interests (rejected: a different claim on income, and the label check rejects it anyway). Rely on the
+rounding tolerance for the $1M discontinued loss (rejected: it passes by luck and fails at $273M).
+
+**Consequences.** All four Broadcom 10-Ks (FY2022-25) pass every check with no unknown line except the revenue split and
+the continuing-operations subtotal (`tests/test_broadcom_labels.py`, tables transcribed from FY2022 p52 and FY2025 p50).
+Documents already processed keep their old facts until reprocessed (parsing is cached, so it costs nothing). TTM checks
+are unchanged: Broadcom had no preferred stock after the September 2022 conversion. Stock splits (10-for-1, July 2024)
+make EPS differ between reports; the newest report has the restated values (decision 067), which the CAGR metric must use.
+
+---
+
 ## 067. Multi-year questions: route by year range, the newest report for each year (Phase 12-1)
 
 **Context.** Beta feedback round 4: a tester uploaded Broadcom 10-Ks and asked for the 2020-2025 net income
