@@ -40,8 +40,9 @@ docs/decisions.md when it is decided, and delete it here when it is done.
   column $2,960M, and the FY2025 10-K p50, $23,126M; 5-year CAGR 50.9%) to the golden set before fixing, so the fix is measured and stays fixed (feedback 4.4).
 - ~~**Broadcom statements pass extraction**~~ Done (decision 068): full labels first, preferred dividends and
   discontinued operations as items. Reprocess existing Broadcom documents on the server.
-- **CAGR as a code metric** (like EBITDA): (last / first)^(1 / years) - 1, each year's input with its page.
-  The LLM never does the arithmetic.
+- ~~**CAGR as a code metric**~~ Core done (decision 069): `backend/numbers/multiyear.py`. Still to wire into Ask,
+  the comparison agent and the dashboard (12-2c, 12-2d). (last / first)^(1 / years) - 1, each year's input with
+  its page; the LLM never does the arithmetic.
 - ~~**Find why a year is missing** (Broadcom FY2020)~~ Found (decision 067): the router sent a 2020-2025
   question only to the FY2025 10-K (bare years were ignored, and a year was looked for only in its own and the
   next report). FY2020 is the third column of the FY2022 10-K (p52, $2,960M). Fixed in the router; decided for

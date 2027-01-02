@@ -6,6 +6,32 @@ Only choices with real alternatives are recorded here.
 
 ---
 
+## 069. Multi-year history and CAGR in code: newest report per year, split-adjusted per-share values (Phase 12-2b)
+
+**Context.** The 2020-2025 CAGR question needs six fiscal years, and a 10-K shows three. Left to the LLM, the numbers
+depend on which chunks retrieval returns and the arithmetic is unchecked. Two traps make a naive merge wrong: reports
+restate earlier years (Broadcom's FY2024 cost of products sold is 9,797 in the FY2024 10-K and 9,805 in the FY2025 10-K),
+and a stock split changes per-share values only in reports published after it (Broadcom 10:1, July 2024: FY2020 diluted
+EPS exists only as the pre-split $6.33; mixed with FY2025's $4.77, the EPS CAGR reads -5.5% instead of +49.8%).
+
+**Decision.** `backend/numbers/multiyear.py` builds one series per item from a company's 10-Ks: each (item, year) from
+the newest report that shows it; amounts converted to actual dollars with their own unit; per-share values and share counts
+put on the newest report's basis with a factor read from a year both reports show (old EPS / new EPS), chained across
+reports, accepted only if it is a clean split and the diluted share counts moved by the same factor. Net income for CAGR
+is common stock's share by default (the attributable line, or net income when nothing is deducted), with the whole-group
+line also available. CAGR refuses a missing end year and a zero or negative start or end.
+
+**Alternatives.** Let the LLM assemble the series from retrieved tables (rejected: no guarantee all years are retrieved,
+and arithmetic is unchecked). The oldest report per year (rejected: ignores restatements). Detect splits from the text
+("stock split" in the notes) (rejected: wording varies; the numbers themselves are the evidence). Assume no split when no
+year is shared (rejected: a silent 10x error; per-share values of that report are left out with the reason instead).
+
+**Consequences.** Broadcom FY2022-25: net income for common stock 2020-2025 CAGR 54.1% (whole group 50.9%), diluted EPS
+49.8%, every point citing its report and page (`tests/test_multiyear.py`). Not yet wired: the Ask answer (a computed
+source, like the bridge), the comparison agent (a tool) and a multi-year table on the dashboard come next (12-2c, 12-2d).
+
+---
+
 ## 068. Broadcom statements: full labels first, preferred dividends and discontinued operations as items (Phase 12-2a)
 
 **Context.** Fixing the route (decision 067) is not enough if the statement numbers never get stored. Run through
